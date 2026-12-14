@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserve bound Python argument names in `@z.validate_call` even when
+  annotations contain wire aliases.
 - Keep integer `multiple_of` checks exact for fractional divisors.
 - Report integer conversion limits as validation failures in JSON parsing,
   JSON text codecs and ISO duration codecs.

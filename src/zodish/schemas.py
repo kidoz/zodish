@@ -1047,6 +1047,16 @@ def object(
     unknown_keys: UnknownKeys | Literal["catchall"] = "strip",
     catchall: Schema[Any, Any] | None = None,
 ) -> ObjectSchema:
+    return _object_schema(shape, unknown_keys, catchall, use_wire_names=True)
+
+
+def _object_schema(
+    shape: Mapping[str, Schema[Any, Any]],
+    unknown_keys: UnknownKeys | Literal["catchall"] = "strip",
+    catchall: Schema[Any, Any] | None = None,
+    *,
+    use_wire_names: bool,
+) -> ObjectSchema:
     if catchall is not None:
         if not isinstance(catchall, Schema):
             raise TypeError("Catchall must be a schema")
@@ -1062,14 +1072,11 @@ def object(
     if not all(isinstance(k, str) and isinstance(v, Schema) for k, v in shape.items()):
         raise TypeError("Object shape must map strings to schemas")
     frozen = MappingProxyType(dict(shape))
-    input_keys = builtins.tuple(
-        key if (wire := _field_wire(child._node)) is None else wire
+    input_aliases = builtins.tuple(
+        (_field_wire_names(child._node) or (key,)) if use_wire_names else (key,)
         for key, child in frozen.items()
     )
-    input_aliases = builtins.tuple(
-        (input_key,) if (aliases := _field_wire_names(child._node)) is None else aliases
-        for input_key, child in zip(input_keys, frozen.values(), strict=True)
-    )
+    input_keys = builtins.tuple(aliases[0] for aliases in input_aliases)
     flattened_aliases = builtins.tuple(
         alias for aliases in input_aliases for alias in aliases
     )

@@ -320,7 +320,9 @@ tuple annotations and set codecs are not currently inferred.
 validates bound arguments in one native object evaluation and validates an
 annotated return value. An inferred dataclass return annotation checks that the
 returned value is an instance of the class, including inside containers. Python argument binding and defaults retain their normal
-behavior. Unannotated parameters accept anything, `*args` validates each item,
+behavior. Parameter names always come from the Python signature. Wire aliases
+still apply to fields inside nested object arguments.
+Unannotated parameters accept anything, `*args` validates each item,
 `**kwargs` validates each value, and issue paths include the parameter name.
 Sync and async functions are supported, and metadata/signature are preserved.
 

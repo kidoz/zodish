@@ -26,7 +26,9 @@ def validate_call[F: Callable[..., Any]](fn: F) -> F:
         elif parameter.kind is inspect.Parameter.VAR_KEYWORD:
             schema = _schemas.record(schema)
         argument_schemas[name] = schema
-    arguments_schema = _schemas.object(argument_schemas)
+    # Signature.bind has already resolved each argument to its Python name.
+    # Only nested objects should look up fields by wire alias.
+    arguments_schema = _schemas._object_schema(argument_schemas, use_wire_names=False)
     return_schema: Schema[Any, Any] | None = (
         None if signature.return_annotation is inspect.Signature.empty
         else infer_dataclass_field(

@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import gc
 import json
+import sys
 import threading
 import unittest
 import weakref
@@ -16,6 +17,17 @@ from zodish._native import AsyncSession
 
 
 class AsyncValidationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bound_argument_names_and_json_digit_limit(self):
+        @z.validate_call
+        async def find(user_id: Annotated[int, z.integer().default(1).wire("userId")]):
+            return user_id
+
+        self.assertEqual(await find(42), 42)
+        self.addCleanup(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
+        sys.set_int_max_str_digits(640)
+        result = await z.integer().safe_parse_json_async("1" * 641)
+        self.assertEqual(result.error.issues[0].code, "invalid_format")
+
     async def test_intersection_control_exceptions_take_precedence(self):
         def branch(side, error, calls, is_async):
             def callback(value):

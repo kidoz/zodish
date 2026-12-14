@@ -845,7 +845,7 @@ def _decorate(
             )
             assignment_schemas[field.name] = construction
 
-    constructor_schema = _schemas.object(construction_schemas)
+    constructor_schema = _schemas._object_schema(construction_schemas, use_wire_names=False)
     marker = _ValidatedDataclass(
         cls=cls,
         stored_names=stored_names,

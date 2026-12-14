@@ -5359,6 +5359,27 @@ class SchemaTests(unittest.TestCase):
             invalid_return()
         self.assertEqual(caught.exception.issues[0].path, ())
 
+    def test_validate_call_uses_bound_names_even_with_wire_markers(self):
+        @z.validate_call
+        def find(user_id: Annotated[int, z.integer().default(1).wire("userId")]):
+            return user_id
+
+        self.assertEqual(find(42), 42)
+        with self.assertRaises(ValidationError) as caught:
+            find(user_id="bad")
+        self.assertEqual(caught.exception.issues[0].path, ("user_id",))
+
+        @z.validate_call
+        def pair(
+            a: Annotated[int, z.integer().wire("b")],
+            b: Annotated[int, z.integer().wire_names(("a", "other"))],
+            *,
+            data: Annotated[dict, z.object({"value": z.integer().wire("v")})],
+        ):
+            return a, b, data
+
+        self.assertEqual(pair(1, 2, data={"v": 3}), (1, 2, {"value": 3}))
+
     def test_validate_call_returns_decoded_dataclasses(self):
         @dataclasses.dataclass
         class Point:
