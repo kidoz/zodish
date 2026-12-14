@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Require `serde_json` 1.0.157 or later and update the locked Serde crates
+  to 1.0.230.
+
 ## [1.0.0] - 2026-11-21
 
 ### Added

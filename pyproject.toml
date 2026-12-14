@@ -32,10 +32,10 @@ dev = [
   "ruff>=0.17,<1",
 ]
 benchmark = [
-  "pydantic==2.14.1",
-  "msgspec==0.22.0",
-  "marshmallow==4.3.1",
-  "pyperf==2.10.0",
+  "pydantic==2.14.4",
+  "msgspec==0.23.0",
+  "marshmallow==4.4.0",
+  "pyperf==2.11.0",
 ]
 
 [tool.maturin]
