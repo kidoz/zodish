@@ -302,7 +302,11 @@ def infer_dataclass_field(
             raise TypeError(f"Field {name!r} does not support set codecs")
         return _schemas.set(item)
     if type_only and origin is builtins.frozenset:
-        return _schemas.instance_of(builtins.frozenset)
+        # Output guards discard the temporary sequence and keep the original value.
+        item = child(args[0]) if args else _schemas.unknown()
+        return _schemas.instance_of(builtins.frozenset).pipe(
+            _schemas.preprocess(list, _schemas.array(item)),
+        )
     if origin is builtins.tuple:
         if annotation is builtins.tuple:
             if type_only:
@@ -366,7 +370,18 @@ def infer_dataclass_field(
             f"{annotation!r}",
         )
     if type_only and typing.is_typeddict(annotation):
-        return _schemas.record(_schemas.unknown())
+        if annotation in stack:
+            raise TypeError(f"Recursive TypedDict guard for field {name!r} is unsupported")
+        required, _ = typed_dict_keys(annotation)
+        shape: dict[str, _schemas.Schema[Any, Any]] = {}
+        # Strip Required, NotRequired, ReadOnly and Annotated after computing
+        # requiredness. Guards must never run Annotated conversions again.
+        for key, hint in typing.get_type_hints(annotation).items():
+            member = infer_dataclass_field(
+                hint, key, stack=(*stack, annotation), type_only=True,
+            )
+            shape[key] = member if key in required else member.optional()
+        return _schemas.object(shape)
     if dataclasses.is_dataclass(annotation):
         if type_only or decoded_dataclasses:
             return _schemas.instance_of(annotation)

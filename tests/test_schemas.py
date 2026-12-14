@@ -4240,6 +4240,39 @@ class SchemaTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(TypeError):
                 Guards(**arguments)
 
+    def test_structural_output_guards_check_members(self):
+        class Details(TypedDict, total=False):
+            ids: Required[list[int]]
+            title: NotRequired[str]
+
+        @z.dataclass(validate_assignment=True)
+        class Model:
+            details: Annotated[Details, z.unknown()]
+            flags: Annotated[frozenset[int], z.unknown()]
+
+        details = {"ids": [1], "extra": True}
+        flags = frozenset({1})
+        model = Model(details, flags)
+        self.assertIs(model.details, details)
+        self.assertIs(model.flags, flags)
+        for name, bad in (
+            ("details", {}),
+            ("details", {"ids": ["bad"]}),
+            ("details", {"ids": [], "title": 1}),
+            ("flags", frozenset({"bad"})),
+            ("flags", {1}),
+        ):
+            values = {"details": details, "flags": flags, name: bad}
+            with self.subTest(name=name, bad=bad):
+                with self.assertRaises(TypeError):
+                    Model(**values)
+                with self.assertRaises(TypeError):
+                    Model.parse(values)
+                with self.assertRaises(TypeError):
+                    setattr(model, name, bad)
+        self.assertIs(model.details, details)
+        self.assertIs(model.flags, flags)
+
     def test_validated_dataclass_rejects_type_changing_schemas(self):
         for schema in (
             z.string().transform(int),

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Preserve bound Python argument names in `@z.validate_call` even when
   annotations contain wire aliases.
+- Check required keys and member types in `TypedDict` output guards and item
+  types in parameterized `frozenset` guards.
 - Keep integer `multiple_of` checks exact for fractional divisors.
 - Report integer conversion limits as validation failures in JSON parsing,
   JSON text codecs and ISO duration codecs.

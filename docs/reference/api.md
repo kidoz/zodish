@@ -364,6 +364,8 @@ at decoration.
 Explicit `Annotated[T, schema]` field schemas must produce `T`. Clearly
 incompatible output kinds fail at decoration with `TypeError`; other explicit
 schemas receive a native output guard that raises `TypeError` on mismatch.
+Output guards check required keys and declared values in `TypedDict` fields
+and element types in `frozenset[T]`. Recursive `TypedDict` guards are unsupported.
 Inferred schemas are trusted. An optional field schema without a dataclass
 default, a `MISSING` default, `preprocess` schemas, `transform`, `coerce`,
 `stringbool`, and `pipe` schemas, lazy schemas whose async capability is not
