@@ -470,10 +470,18 @@ class NumberSchema[T: (int, float, int | float)](Schema[T, T]):
         _numeric_bound(divisor)
         if divisor <= 0:
             raise ValueError("Divisor must be positive")
+        # For a reduced step p/q, an integer is a multiple iff p divides it.
+        # Compute p once, using the decimal spelling for fractional steps.
+        integer_step = (
+            _decimal.Decimal(str(divisor)).as_integer_ratio()[0]
+            if isinstance(divisor, float) and not divisor.is_integer()
+            else int(divisor)
+        )
         return self._wrap(
             "multiple_of",
             divisor,
             _message(message, f"Must be a multiple of {_bound_text(divisor)}"),
+            integer_step,
         )
 
     def positive(self, *, message: str | None = None) -> Self:

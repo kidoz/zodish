@@ -221,7 +221,14 @@ impl NativeSchema {
             Kind::Max => parsed.le(self.args[0].bind(py))?,
             Kind::ExclusiveMin => parsed.gt(self.args[0].bind(py))?,
             Kind::ExclusiveMax => parsed.lt(self.args[0].bind(py))?,
-            Kind::MultipleOf => is_multiple_of(parsed, self.args[0].bind(py))?,
+            Kind::MultipleOf => {
+                let step = if parsed.is_exact_instance_of::<PyInt>() {
+                    2
+                } else {
+                    0
+                };
+                is_multiple_of(parsed, self.args[step].bind(py))?
+            }
             Kind::Positive => parsed.gt(0)?,
             Kind::Integral => {
                 parsed.is_exact_instance_of::<PyInt>() || parsed.extract::<f64>()?.fract() == 0.0

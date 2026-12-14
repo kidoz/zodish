@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep integer `multiple_of` checks exact for fractional divisors.
+
 ### Security
 
 - Require `serde_json` 1.0.157 or later and update the locked Serde crates

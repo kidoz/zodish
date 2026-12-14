@@ -93,6 +93,19 @@ class NativeTests(unittest.TestCase):
                 self.assertIsInstance(result, Failure)
                 self.assertEqual(result.error.issues[0].code, "not_multiple_of")
 
+    def test_integer_multiples_of_fractional_steps_are_exact(self):
+        for builder in (z.integer, z.number):
+            for step, numerator in ((1.5, 3), (0.1, 1), (0.07, 7), (0.25, 1)):
+                schema = builder().multiple_of(step)
+                for value in (2**53 + 1, 2**53 + 3, -(2**53 + 5), 10**500 * 21, 0):
+                    with self.subTest(builder=builder, step=step, value=value):
+                        expected = value % numerator == 0
+                        self.assertEqual(schema.validate(value), expected)
+                        self.assertEqual(schema.validate_json(str(value)), expected)
+                self.assertEqual(schema.to_json_schema()["multipleOf"], step)
+        failure = z.integer().multiple_of(1.5).safe_parse(2**53 + 3)
+        self.assertEqual(failure.error.issues[0].params["divisor"], 1.5)
+
     def test_json_surrogates_use_python_decoding(self):
         surrogate = "\ud800"
         for schema, value in (

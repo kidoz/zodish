@@ -155,7 +155,7 @@ define_kinds! {
     Max => ("max", ChildArity::Exact(1), 2, false, false, JsonFast::InheritFirstChild),
     ExclusiveMin => ("exclusive_min", ChildArity::Exact(1), 2, false, false, JsonFast::InheritFirstChild),
     ExclusiveMax => ("exclusive_max", ChildArity::Exact(1), 2, false, false, JsonFast::InheritFirstChild),
-    MultipleOf => ("multiple_of", ChildArity::Exact(1), 2, false, false, JsonFast::InheritFirstChild),
+    MultipleOf => ("multiple_of", ChildArity::Exact(1), 3, false, false, JsonFast::InheritFirstChild),
     Positive => ("positive", ChildArity::Exact(1), 1, false, false, JsonFast::InheritFirstChild),
     Integral => ("integral", ChildArity::Exact(1), 1, false, false, JsonFast::Never),
     Regex => ("regex", ChildArity::Exact(1), 3, false, false, JsonFast::Never),

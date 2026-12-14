@@ -101,7 +101,7 @@ impl NativeSchema {
                 let Some(actual) = json_integer_i128(value) else {
                     return Ok(None);
                 };
-                let Some(divisor) = python_int_i128(self.args[0].bind(py)) else {
+                let Some(divisor) = python_int_i128(self.args[2].bind(py)) else {
                     return Ok(None);
                 };
                 if divisor <= 0 || actual % divisor != 0 {

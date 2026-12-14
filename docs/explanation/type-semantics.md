@@ -37,9 +37,11 @@ assert not z.literal(huge).safe_parse(huge + 1).success
 
 Literals compare both type and value, so `True`, `1`, and `1.0` are distinct.
 
-Float `multiple_of` checks compare the quotient to the nearest integer with a
-small relative tolerance, so `0.3` counts as a multiple of `0.1` despite binary
-floating-point representation. Integer multiple checks are exact. Divisors must
+Float `multiple_of` checks use remainders with a bounded tolerance, so `0.3`
+counts as a multiple of `0.1` despite binary floating-point representation.
+Integer inputs use exact arithmetic. For fractional divisors, the check uses
+the shortest decimal spelling of the divisor. For example, `1.5` reduces to
+`3/2`, so integer inputs must be divisible by three. Divisors must
 be positive finite numbers. JSON Schema `multipleOf` uses exact semantics, so
 export and runtime can differ for decimals.
 

@@ -278,7 +278,9 @@ z.number().multiple_of(0.25)
 z.string().starts_with("v").ends_with(".json").includes("config")
 ```
 
-Exclusive bound failures use `too_small`/`too_big` with `inclusive=False`; multiple-of failures use `not_multiple_of` with the `divisor` in `params`; and string predicate failures use `invalid_format`. Multiple checks between integral values are exact, including integral floats. Other float checks use remainders with a bounded roundoff tolerance, so `0.3` counts as a multiple of `0.1` despite binary floating-point representation. Divisors must be positive finite numbers.
+Exclusive bound failures use `too_small`/`too_big` with `inclusive=False`. Multiple-of failures use `not_multiple_of` with the `divisor` in `params`. String predicate failures use `invalid_format`.
+
+Integer inputs use exact multiple checks, including for fractional steps such as `1.5`. Checks between integral values are exact even for integral floats. Other float checks use remainders with a bounded roundoff tolerance, so `0.3` counts as a multiple of `0.1` despite binary floating-point representation. Divisors must be positive finite numbers.
 
 ## Formats and Python Scalars
 
