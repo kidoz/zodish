@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "zodish"
-version = "1.0.0"
+version = "1.0.1"
 description = "Composable, typed data validation for Python with a Rust core"
 authors = [
   { name = "Aleksandr Pavlov", email = "ckidoz@gmail.com" },
