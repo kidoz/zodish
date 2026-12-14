@@ -95,6 +95,16 @@ def _async_callback[F: Callable[..., Any]](fn: F, role: str) -> F:
     return fn
 
 
+def _json_issue(error: ValueError, message: str) -> Issue:
+    # Integer conversion limits raise ValueError without a source offset.
+    params: dict[str, Any] = {"format": "json"}
+    if isinstance(error, _json.JSONDecodeError):
+        params["position"] = error.pos
+    elif isinstance(error, UnicodeDecodeError):
+        params["position"] = error.start
+    return Issue("invalid_format", message, params=params)
+
+
 def _message(value: str | None, default: str) -> str:
     if value is None:
         return default
@@ -330,16 +340,9 @@ class Schema[Out, In = Out]:
             return True, value
         try:
             return False, _json.loads(data)
-        except _json.JSONDecodeError as error:
-            position = error.pos
-        except UnicodeDecodeError as error:
-            position = error.start
-        raise ValidationError([Issue(
-            "invalid_format",
-            "Invalid JSON",
-            (),
-            params={"format": "json", "position": position},
-        )]) from None
+        except ValueError as error:
+            issue = _json_issue(error, "Invalid JSON")
+        raise ValidationError([issue]) from None
 
     def parse_json(
         self,

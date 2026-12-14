@@ -181,7 +181,7 @@ def _parse_iso_duration(value: str, message: str) -> _datetime.timedelta:
             minutes=sign * int(minutes or 0),
             seconds=sign * float(seconds or 0),
         )
-    except OverflowError:
+    except (OverflowError, ValueError):
         raise _invalid_format(message, "duration") from None
 
 

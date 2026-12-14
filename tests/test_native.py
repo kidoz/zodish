@@ -106,6 +106,28 @@ class NativeTests(unittest.TestCase):
         failure = z.integer().multiple_of(1.5).safe_parse(2**53 + 3)
         self.assertEqual(failure.error.issues[0].params["divisor"], 1.5)
 
+    def test_builtin_decoders_respect_integer_digit_limit(self):
+        previous = sys.get_int_max_str_digits()
+        self.addCleanup(sys.set_int_max_str_digits, previous)
+        sys.set_int_max_str_digits(640)
+        number = "1" * 641
+        schema = z.integer()
+        for raw in (number, number.encode(), bytearray(number, "ascii")):
+            with self.subTest(raw_type=type(raw)):
+                self.assertFalse(schema.validate_json(raw))
+                result = schema.safe_parse_json(raw)
+                self.assertEqual(result.error.issues[0].code, "invalid_format")
+                self.assertEqual(result.error.issues[0].params["format"], "json")
+        for codec, raw, expected in (
+            (z.codecs.json_text(), number, "json"),
+            (z.codecs.iso_duration(), f"P{number}D", "duration"),
+        ):
+            issue, = codec.safe_decode(raw).error.issues
+            self.assertEqual((issue.code, issue.params["format"]), ("invalid_format", expected))
+        with self.assertRaises(ValueError):
+            z.string().transform(int).safe_parse_json(json.dumps(number))
+        self.assertEqual(sys.get_int_max_str_digits(), 640)
+
     def test_json_surrogates_use_python_decoding(self):
         surrogate = "\ud800"
         for schema, value in (

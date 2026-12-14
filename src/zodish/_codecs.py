@@ -28,6 +28,7 @@ from ._core import (
     _brand_argument,
     _field_wire,
     _field_wire_names,
+    _json_issue,
     _message,
     _sync_callback,
 )
@@ -342,12 +343,8 @@ def _json_text_input(message: str) -> _JsonTextSchema:
     def check(value: str) -> Issue | None:
         try:
             _json.loads(value)
-        except _json.JSONDecodeError as error:
-            return Issue(
-                "invalid_format",
-                message,
-                params={"format": "json", "position": error.pos},
-            )
+        except ValueError as error:
+            return _json_issue(error, message)
         return None
 
     return _JsonTextSchema(

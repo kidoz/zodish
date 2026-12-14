@@ -78,8 +78,10 @@ A native fast path handles JSON-compatible objects and arrays with primitive
 leaves, numeric bounds and multiples, literals and enums, nullable/optional
 wrappers, optional object fields, and string/array length checks. Other schemas
 fall back to standard JSON decoding and normal validation. Invalid JSON raises a
-`ValidationError` with an `invalid_format` issue and a `position`; schema
-failures use the usual issue codes and paths.
+`ValidationError` with an `invalid_format` issue and a `position` when the
+decoder provides one. Integer tokens beyond Python's configured digit limit
+produce `invalid_format` without a position. Schema failures use the usual
+issue codes and paths.
 
 Async schemas use `parse_json_async` or `safe_parse_json_async`:
 
