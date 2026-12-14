@@ -357,7 +357,8 @@ with aggregated field paths.
 A model validator accepts only `self`, returns `None`, and runs after field
 validation, assignment, and `__post_init__`. It runs for direct construction,
 `acreate`, and codec decoding. Raise `ValidationError` containing model-relative
-issues to reject the instance; other exceptions propagate. Multiple own
+issues to reject the instance. Decoding prefixes those issues with the
+enclosing object keys and collection indices. Other exceptions propagate. Multiple own
 validators, invalid signatures, and asynchronous validator methods are rejected
 at decoration.
 

@@ -81,7 +81,7 @@ impl NativeSchema {
             .into()),
             Kind::CodecItem => self
                 .child(0, ctx, value, &mut Vec::new(), depth)
-                .map_err(|error| error.at_codec_item(py, path)),
+                .map_err(|error| error.with_path_prefix(py, path)),
             Kind::Optional if missing => keep(),
             Kind::Nullable if value.is_none() => keep(),
             Kind::Optional | Kind::Nullable | Kind::Wire => self.child(0, ctx, value, path, depth),

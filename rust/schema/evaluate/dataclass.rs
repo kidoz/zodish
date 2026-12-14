@@ -37,12 +37,14 @@ fn object_hooks(py: Python<'_>) -> PyResult<&'static ObjectHooks> {
 /// `has_post_init` is the dataclass node's decoration-time flag. Shared by the
 /// synchronous evaluator and the async session frame so the two cannot drift.
 pub(crate) fn assemble_instance(
-    py: Python<'_>,
+    ctx: &Context<'_>,
+    path: &Path,
     cls: &Bound<'_, PyType>,
     stored: &Bound<'_, PyDict>,
     initvar_values: &[Py<PyAny>],
     has_post_init: bool,
-) -> PyResult<Py<PyAny>> {
+) -> Result<Py<PyAny>> {
+    let py = ctx.py;
     let hooks = object_hooks(py)?;
     let instance = hooks.new.bind(py).call1((cls,))?;
     let setattr = hooks.setattr.bind(py);
@@ -59,9 +61,17 @@ pub(crate) fn assemble_instance(
     if cls.hasattr("__zodish_model_validator__")?
         && !cls.getattr("__zodish_model_validator__")?.is_none()
     {
-        let result = instance.getattr("__zodish_model_validator__")?.call0()?;
+        // Model validators report paths relative to this instance. Normalize
+        // at the root first so an empty rejection is also prefixed just once.
+        let result = instance
+            .getattr("__zodish_model_validator__")?
+            .call0()
+            .map_err(|error| {
+                ctx.normalize(Error::Python(error), &Path::new())
+                    .with_path_prefix(py, path)
+            })?;
         if !result.is_none() {
-            return Err(PyTypeError::new_err("Model validator must return None"));
+            return Err(PyTypeError::new_err("Model validator must return None").into());
         }
     }
     Ok(instance.unbind())
@@ -295,13 +305,7 @@ impl NativeSchema {
             .bind(py)
             .cast::<PyType>()
             .map_err(PyErr::from)?;
-        Ok(assemble_instance(
-            py,
-            cls,
-            &stored,
-            &initvar_values,
-            has_post_init,
-        )?)
+        assemble_instance(ctx, path, cls, &stored, &initvar_values, has_post_init)
     }
 
     pub(super) fn evaluate_dataclass_encode(

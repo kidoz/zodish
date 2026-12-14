@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep integer `multiple_of` checks exact for fractional divisors.
 - Report integer conversion limits as validation failures in JSON parsing,
   JSON text codecs and ISO duration codecs.
+- Include enclosing paths in model validator issues and report duplicate
+  aliases consistently across sync and async typed objects.
 
 ### Security
 

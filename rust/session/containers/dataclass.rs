@@ -201,9 +201,10 @@ impl AsyncSession {
 
     fn finish_dataclass_decode(
         &mut self,
-        py: Python<'_>,
+        ctx: &Context<'_>,
         mut frame: DataclassDecodeFrame,
     ) -> AsyncNext {
+        let py = ctx.py;
         for key in &frame.extra_keys {
             if !key.bind(py).is_instance_of::<PyString>() {
                 let params = PyDict::new(py);
@@ -222,7 +223,7 @@ impl AsyncSession {
         if !frame.issues.is_empty() {
             return deliver_at(Err(Error::Invalid(frame.issues)), frame.path);
         }
-        let assembled = (|| -> PyResult<Py<PyAny>> {
+        let assembled = (|| -> Result<Py<PyAny>> {
             let node = frame.node.bind(py).try_borrow().map_err(PyErr::from)?;
             let cls = node.args[0]
                 .bind(py)
@@ -230,17 +231,15 @@ impl AsyncSession {
                 .map_err(PyErr::from)?;
             let has_post_init: bool = node.args[6].bind(py).extract()?;
             assemble_instance(
-                py,
+                ctx,
+                &frame.path,
                 cls,
                 frame.stored.bind(py),
                 &frame.initvar_values,
                 has_post_init,
             )
         })();
-        match assembled {
-            Ok(instance) => deliver_at(Ok(instance), frame.path),
-            Err(error) => deliver_at(Err(Error::Python(error)), frame.path),
-        }
+        deliver_at(assembled, frame.path)
     }
 
     pub(in crate::session) fn advance_dataclass_decode(
@@ -287,7 +286,7 @@ impl AsyncSession {
                 }
                 DataclassDecodeStage::NonInit => {
                     if frame.cursor >= frame.non_init_names.len() {
-                        return Ok(self.finish_dataclass_decode(py, frame));
+                        return Ok(self.finish_dataclass_decode(&ctx, frame));
                     }
                     let index = frame.cursor;
                     let name = frame.non_init_names[index].clone_ref(py);

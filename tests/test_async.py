@@ -28,6 +28,54 @@ class AsyncValidationTests(unittest.IsolatedAsyncioTestCase):
         result = await z.integer().safe_parse_json_async("1" * 641)
         self.assertEqual(result.error.issues[0].code, "invalid_format")
 
+    async def test_required_typed_duplicate_alias_path_parity(self):
+        class User(TypedDict):
+            name: str
+
+        schema = z.typed_object(User, {
+            "name": z.lazy(z.string).wire_names(("displayName", "n")),
+        })
+        data = {"displayName": "Alex", "n": "Al"}
+        sync = schema.safe_parse(data)
+        asynchronous = await schema.safe_parse_async(data)
+        self.assertEqual(sync.error.to_dict(), asynchronous.error.to_dict())
+        issue, = sync.error.issues
+        self.assertEqual((issue.code, issue.path), ("duplicate_key", ("name",)))
+
+    async def test_model_validator_paths_include_containers_and_branches(self):
+        async def check(value):
+            await asyncio.sleep(0)
+            return True
+
+        for asynchronous in (False, True):
+            field = z.integer().refine_async(check) if asynchronous else z.integer()
+
+            @z.dataclass(async_fields=asynchronous)
+            class Model:
+                end: Annotated[int, field]
+
+                @z.model_validator
+                def validate_end(self):
+                    if self.end == 0:
+                        raise ValidationError([])
+                    raise ValidationError([Issue(
+                        "custom", "invalid end", ("end",),
+                        branches=((Issue("custom", "nested", ("end", "detail")),),),
+                    )])
+
+            codec = z.codecs.dataclass(Model)
+            for items in (z.array(codec), z.codecs.array(codec)):
+                schema = z.object({"items": items})
+                raw = {"items": [{"end": -1}, {"end": 0}]}
+                if asynchronous:
+                    result = await schema.safe_parse_async(raw)
+                else:
+                    result = schema.safe_parse(raw)
+                first, second = result.error.issues
+                self.assertEqual(first.path, ("items", 0, "end"))
+                self.assertEqual(first.branches[0][0].path, ("items", 0, "end", "detail"))
+                self.assertEqual(second.path, ("items", 1))
+
     async def test_intersection_control_exceptions_take_precedence(self):
         def branch(side, error, calls, is_async):
             def callback(value):

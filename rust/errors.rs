@@ -64,9 +64,8 @@ impl Error {
         matches!(self, Self::Python(error) if !error.is_instance_of::<pyo3::exceptions::PyException>(py))
     }
 
-    // Compound codecs locate every child rejection at its item, including
-    // paths supplied by Python callbacks and nested union branch issues.
-    pub(crate) fn at_codec_item(mut self, py: Python<'_>, path: &Path) -> Self {
+    // Locate relative model and compound codec errors, including union branches.
+    pub(crate) fn with_path_prefix(mut self, py: Python<'_>, path: &Path) -> Self {
         if let Self::Invalid(issues) = &mut self {
             let mut pending: Vec<_> = issues.iter_mut().collect();
             while let Some(issue) = pending.pop() {

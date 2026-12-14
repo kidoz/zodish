@@ -12,6 +12,18 @@ use crate::schema::{Kind, NativeSchema, UnknownKeys};
 use crate::values::{deepcopy, primitive_matches};
 
 impl NativeSchema {
+    pub(crate) fn object_path_key<'py>(
+        &self,
+        key: Bound<'py, PyAny>,
+        input_key: Bound<'py, PyAny>,
+    ) -> Py<PyAny> {
+        if matches!(self.kind, Kind::RequiredOutput) {
+            key.unbind()
+        } else {
+            input_key.unbind()
+        }
+    }
+
     pub(super) fn evaluate_sequence(
         &self,
         ctx: &Context<'_>,
@@ -239,7 +251,7 @@ impl NativeSchema {
                 let raw = value.unwrap_or_else(|| ctx.missing.clone());
                 let child = self.children[index].try_borrow(py).map_err(PyErr::from)?;
                 if let Some(keys) = &duplicates[index] {
-                    path.push(PathPart::Value(input_key.clone().unbind()));
+                    path.push(PathPart::Value(child.object_path_key(key, input_key)));
                     issues.push(Issue::duplicate_key(py, path, keys.bind(py))?);
                     path.pop();
                     continue;
@@ -252,11 +264,7 @@ impl NativeSchema {
                     result.set_item(&key, &raw)?;
                     continue;
                 }
-                let path_key = if matches!(child.kind, Kind::RequiredOutput) {
-                    key.clone().unbind()
-                } else {
-                    input_key.clone().unbind()
-                };
+                let path_key = child.object_path_key(key.clone(), input_key);
                 path.push(PathPart::Value(path_key));
                 let parsed = child.validate(ctx, &raw, path, depth + 1);
                 path.pop();

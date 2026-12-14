@@ -11,7 +11,7 @@ use super::child_path;
 use crate::MAX_DEPTH;
 use crate::errors::{Error, Issue, Path, PathPart, Result};
 use crate::runtime::Context;
-use crate::schema::{Kind, NativeSchema, UnknownKeys, is_primitive_kind};
+use crate::schema::{NativeSchema, UnknownKeys, is_primitive_kind};
 use crate::values::{deepcopy, primitive_matches};
 
 impl AsyncSession {
@@ -64,11 +64,7 @@ impl AsyncSession {
                 let aliases = aliases.cast::<PyTuple>()?;
                 let input_key = input_keys.get_item(index)?;
                 let child = node.children[index].try_borrow(py)?;
-                path_keys.push(if matches!(child.kind, Kind::RequiredOutput) {
-                    keys.get_item(index)?.unbind()
-                } else {
-                    input_key.unbind()
-                });
+                path_keys.push(child.object_path_key(keys.get_item(index)?, input_key));
                 let mut raw = None;
                 let mut supplied = Vec::new();
                 for alias in aliases.iter() {

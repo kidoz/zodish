@@ -62,7 +62,7 @@ impl AsyncSession {
     ) -> PyResult<AsyncNext> {
         match frame {
             AsyncFrame::CodecItem(path) => Ok(super::deliver_at(
-                outcome.map_err(|error| error.at_codec_item(py, &path)),
+                outcome.map_err(|error| error.with_path_prefix(py, &path)),
                 path,
             )),
             AsyncFrame::AsyncCallback(frame) => self.resume_async_callback(py, frame, outcome),
