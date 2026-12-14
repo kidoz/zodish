@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JSON text codecs and ISO duration codecs.
 - Include enclosing paths in model validator issues and report duplicate
   aliases consistently across sync and async typed objects.
+- Match validated dataclass input JSON Schema requiredness to the constructor.
 
 ### Security
 

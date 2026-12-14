@@ -916,7 +916,9 @@ class _Codecs:
                     f"Field {name!r} accepts missing input but the dataclass "
                     "field has no default"
                 )
-            return base
+            # Native validated dataclasses resolve omissions from dataclass
+            # defaults only. Plain dataclasses also honor schema defaults.
+            return base.nonoptional() if marker is not None else base
 
         input_schemas: dict[str, Schema[Any, Any]] = {
             name: input_field_schema(name) for name in names

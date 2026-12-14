@@ -5565,6 +5565,19 @@ class SchemaTests(unittest.TestCase):
         self.assertIsInstance(duplicate, Failure)
         self.assertEqual(duplicate.error.issues[0].code, "duplicate_key")
 
+    def test_dataclass_input_requiredness_follows_constructor(self):
+        @z.dataclass
+        class Model:
+            value: Annotated[int, z.integer().default(2).wire("v")]
+            count: Annotated[int, z.integer().default(3)] = 4
+
+        for target in ("draft-2020-12", "openapi-3.0"):
+            exported = Model.to_json_schema(io="input", target=target)
+            self.assertEqual(exported["required"], ["v"])
+            self.assertNotIn("default", exported["properties"]["v"])
+        self.assertFalse(Model.safe_parse({}).success)
+        self.assertEqual(Model.parse({"v": 7}), Model(7, 4))
+
     def test_model_validator(self):
         events = []
 
