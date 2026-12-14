@@ -7,9 +7,10 @@ import tarfile
 import tempfile
 import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 
-from scripts.verify_dist import SDIST_REQUIRED, verify_sdist
+from scripts.verify_dist import SDIST_REQUIRED, WHEEL_REQUIRED, verify_sdist, verify_wheel
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,23 +27,41 @@ class ReleaseTests(unittest.TestCase):
             excluded = tomllib.load(manifest)["tool"]["maturin"]["exclude"]
         self.assertIn(".ai-standard-install.json", excluded)
 
-    def test_sdist_verifier_rejects_local_install_metadata(self):
+    def test_wheel_verifier_requires_async_driver(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wheel = Path(temp) / "zodish-1.0-cp314-abi3-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                for name in WHEEL_REQUIRED - {"zodish/_async.py"}:
+                    archive.writestr(name, b"")
+                archive.writestr("zodish/_native.abi3.so", b"")
+            with self.assertRaisesRegex(SystemExit, r"missing: zodish/_async\.py"):
+                verify_wheel(wheel)
+
+    def test_sdist_verifier_checks_sources_and_local_install_metadata(self):
         with tempfile.TemporaryDirectory() as temp:
             sdist = Path(temp) / "zodish-1.0.tar.gz"
-            for extra in (None, ".ai-standard-install.json"):
-                with self.subTest(extra=extra):
+            for change in (
+                None,
+                ".ai-standard-install.json",
+                "src/zodish/_async.py",
+                "rust/schema/evaluate/dataclass.rs",
+                "rust/session/containers/dataclass.rs",
+            ):
+                with self.subTest(change=change):
                     files = dict.fromkeys(SDIST_REQUIRED, b"")
                     files["pyproject.toml"] = b'[project]\nversion = "1.0"\n'
                     files["Cargo.toml"] = b'[package]\nversion = "1.0"\n'
-                    if extra:
-                        files[extra] = b"{}"
+                    if change == ".ai-standard-install.json":
+                        files[change] = b"{}"
+                    elif change:
+                        del files[change]
                     with tarfile.open(sdist, "w:gz") as archive:
                         for name, data in files.items():
                             member = tarfile.TarInfo(f"zodish-1.0/{name}")
                             member.size = len(data)
                             archive.addfile(member, io.BytesIO(data))
-                    if extra:
-                        with self.assertRaisesRegex(SystemExit, re.escape(extra)):
+                    if change:
+                        with self.assertRaisesRegex(SystemExit, re.escape(change)):
                             verify_sdist(sdist)
                     else:
                         with contextlib.redirect_stdout(io.StringIO()):

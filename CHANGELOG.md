@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Include enclosing paths in model validator issues and report duplicate
   aliases consistently across sync and async typed objects.
 - Match validated dataclass input JSON Schema requiredness to the constructor.
+- Reject distributions missing the async driver or native dataclass sources.
 
 ### Security
 
