@@ -22,13 +22,20 @@ from . import _annotations
 from . import schemas as _schemas
 from ._codecs import CodecSchema
 from ._core import _UNSET, MISSING, Schema, _sync_callback
-from ._errors import ValidationError, _prefix_issue
+from ._errors import Issue, ValidationError, _prefix_issue
 from ._native import NativeSchema
 
 
 _MARKER_ATTR = "__zodish_validated_dataclass__"
 _MODEL_VALIDATOR_ATTR = "__zodish_model_validator__"
 _MODEL_VALIDATOR_MARKER = "__zodish_is_model_validator__"
+_CODEC_CACHE_ATTR = "__zodish_codec_cache__"
+_RESERVED_FIELD_NAMES = frozenset({
+    _MARKER_ATTR,
+    _MODEL_VALIDATOR_ATTR,
+    _CODEC_CACHE_ATTR,
+    "__signature__",
+})
 _UNSUPPORTED_CONSTRUCTION_KINDS = frozenset({
     "preprocess", "transform", "coerce", "string_bool", "pipe",
     "async_preprocess", "async_transform", "context_transform",
@@ -102,11 +109,11 @@ def codec_for(cls: type[Any]) -> CodecSchema[Any, Any]:
     marker = marker_for(cls)
     if marker is None:
         raise TypeError("ValidatedModel methods require @z.dataclass")
-    cached = cls.__dict__.get("__zodish_codec_cache__")
+    cached = cls.__dict__.get(_CODEC_CACHE_ATTR)
     if isinstance(cached, CodecSchema):
         return cached
     codec = _schemas.codecs.dataclass(cls)
-    type.__setattr__(cls, "__zodish_codec_cache__", codec)
+    type.__setattr__(cls, _CODEC_CACHE_ATTR, codec)
     return codec
 
 
@@ -139,8 +146,15 @@ def _assign(
     if post_init is not None:
         post_init(*initvar_values)
     validator = getattr(instance, _MODEL_VALIDATOR_ATTR, None)
-    if validator is not None and validator() is not None:
-        raise TypeError("Model validator must return None")
+    if validator is not None:
+        try:
+            result = validator()
+        except ValidationError as error:
+            if error.issues:
+                raise
+            raise ValidationError([Issue("custom", "Invalid value")]) from None
+        if result is not None:
+            raise TypeError("Model validator must return None")
 
 
 def _contains_kind(node: NativeSchema, kinds: frozenset[str]) -> bool:
@@ -584,28 +598,65 @@ def _reject_allocation_hooks(cls: type[Any]) -> None:
 
 
 def _install_model_validator(cls: type[Any]) -> None:
-    validators = []
+    own_validators = []
     for value in cls.__dict__.values():
         if isinstance(value, (classmethod, staticmethod)):
             if getattr(value.__func__, _MODEL_VALIDATOR_MARKER, False):
                 raise TypeError("Model validator must be an instance method")
         elif getattr(value, _MODEL_VALIDATOR_MARKER, False):
-            validators.append(value)
-    if not validators:
-        return
-    if len(validators) != 1:
+            own_validators.append(value)
+    if len(own_validators) > 1:
         raise TypeError("Validated dataclasses allow one own model validator")
-    validator = validators[0]
-    parameters = list(inspect.signature(validator).parameters.values())
-    if (
-        len(parameters) != 1
-        or parameters[0].kind not in (
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        )
-    ):
-        raise TypeError("Model validator must accept only self")
-    type.__setattr__(cls, _MODEL_VALIDATOR_ATTR, validator)
+
+    # Chain validators base classes first (left-to-right base order), so a
+    # subclass validator never drops inherited invariants and diamond bases
+    # run once. Store one callable so Python and native assembly agree.
+    ordered_bases: list[type[Any]] = []
+    visited_bases: set[type[Any]] = set()
+
+    def collect_bases(current: type[Any]) -> None:
+        if current in visited_bases:
+            return
+        visited_bases.add(current)
+        for parent in current.__bases__:
+            collect_bases(parent)
+        ordered_bases.append(current)
+
+    collect_bases(cls)
+    chain: list[Callable[..., Any]] = []
+    seen: set[int] = set()
+    for base in ordered_bases:
+        for key, value in base.__dict__.items():
+            if (
+                key != _MODEL_VALIDATOR_ATTR
+                and not isinstance(value, (classmethod, staticmethod))
+                and getattr(value, _MODEL_VALIDATOR_MARKER, False)
+                and id(value) not in seen
+            ):
+                seen.add(id(value))
+                chain.append(value)
+    for validator in chain:
+        parameters = list(inspect.signature(validator).parameters.values())
+        if (
+            len(parameters) != 1
+            or parameters[0].kind not in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            )
+        ):
+            raise TypeError("Model validator must accept only self")
+    if not chain:
+        return
+    if len(chain) == 1:
+        type.__setattr__(cls, _MODEL_VALIDATOR_ATTR, chain[0])
+        return
+
+    def chained(self: Any) -> None:
+        for check in chain:
+            if check(self) is not None:
+                raise TypeError("Model validator must return None")
+
+    type.__setattr__(cls, _MODEL_VALIDATOR_ATTR, chained)
 
 
 _CLASSMETHOD_NAMES = (
@@ -718,6 +769,11 @@ def _decorate(
         init_parameters = init_parameters[1:]
     signature = init_signature.replace(parameters=init_parameters)
     all_fields = cls.__dataclass_fields__
+    for field_name in all_fields:
+        if field_name in _RESERVED_FIELD_NAMES:
+            raise ValueError(
+                f"Model field {field_name!r} uses a reserved Zodish name",
+            )
     regular_init_fields = [
         field for field in dataclasses.fields(cls) if field.init
     ]

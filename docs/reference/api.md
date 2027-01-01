@@ -358,9 +358,12 @@ A model validator accepts only `self`, returns `None`, and runs after field
 validation, assignment, and `__post_init__`. It runs for direct construction,
 `acreate`, and codec decoding. Raise `ValidationError` containing model-relative
 issues to reject the instance. Decoding prefixes those issues with the
-enclosing object keys and collection indices. Other exceptions propagate. Multiple own
-validators, invalid signatures, and asynchronous validator methods are rejected
-at decoration.
+enclosing object keys and collection indices. Other exceptions propagate. Each class may
+declare one own model validator; inherited model validators run base-first before
+a subclass's own validator (deduplicated across diamond bases). Empty
+`ValidationError` rejections become a `custom` `Invalid value` issue on every
+construction path. Invalid signatures, non-`None` returns, and asynchronous
+validator methods are rejected.
 
 Explicit `Annotated[T, schema]` field schemas must produce `T`. Clearly
 incompatible output kinds fail at decoration with `TypeError`; other explicit

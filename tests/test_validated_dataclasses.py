@@ -1,3 +1,4 @@
+import asyncio
 import dataclasses
 import datetime as dt
 import inspect
@@ -16,6 +17,7 @@ from typing import (
 from zodish import (
     MISSING,
     Failure,
+    Issue,
     Success,
     ValidatedModel,
     ValidationError,
@@ -1839,6 +1841,153 @@ class ValidatedDataclassTests(unittest.TestCase):
         parsed = WithInitVar.parse({"name": "Alex", "token": "t"})
         self.assertEqual(parsed.seen, "t")
         self.assertEqual(WithInitVar.encode(parsed), {"name": "Alex"})
+
+
+    def test_model_validator_inheritance_chains_and_preserves_invariants(self):
+        events: list[str] = []
+
+        @z.dataclass
+        class Base:
+            x: int
+
+            @z.model_validator
+            def base_check(self) -> None:
+                events.append("base")
+                if self.x < 0:
+                    raise ValidationError([Issue("custom", "x negative", ("x",))])
+
+        @z.dataclass
+        class Sub(Base):
+            y: int = 0
+
+            @z.model_validator
+            def sub_check(self) -> None:
+                events.append("sub")
+                if self.y < 0:
+                    raise ValidationError([Issue("custom", "y negative", ("y",))])
+
+        made = Sub(1, 2)
+        self.assertEqual((made.x, made.y), (1, 2))
+        self.assertEqual(events, ["base", "sub"])
+        events.clear()
+        for construct in (
+            lambda: Sub(-5),
+            lambda: Sub.parse({"x": -5}),
+            lambda: asyncio.run(Sub.acreate(x=-5)),
+        ):
+            with self.subTest(construct=construct):
+                with self.assertRaises(ValidationError) as caught:
+                    construct()
+                self.assertEqual(caught.exception.issues[0].path, ("x",))
+                self.assertEqual(caught.exception.issues[0].message, "x negative")
+        self.assertEqual(events, ["base"] * 3)
+
+        # Enclosing paths in nested codec decode include the item location.
+        nested = z.codecs.array(z.codecs.dataclass(Sub))
+        failure = nested.safe_decode([{"x": -1}])
+        self.assertIsInstance(failure, Failure)
+        self.assertEqual(failure.error.issues[0].path, (0, "x"))
+
+        # Diamond inheritance runs shared base validator once, base-first.
+        order: list[str] = []
+
+        @z.dataclass
+        class Root:
+            value: int
+
+            @z.model_validator
+            def root_check(self) -> None:
+                order.append("root")
+
+        @z.dataclass
+        class Left(Root):
+            @z.model_validator
+            def left_check(self) -> None:
+                order.append("left")
+
+        @z.dataclass
+        class Right(Root):
+            @z.model_validator
+            def right_check(self) -> None:
+                order.append("right")
+
+        @z.dataclass
+        class Diamond(Left, Right):
+            @z.model_validator
+            def diamond_check(self) -> None:
+                order.append("diamond")
+
+        Diamond(1)
+        self.assertEqual(order, ["root", "left", "right", "diamond"])
+
+        # Inherited validator alone still works without an own validator.
+        @z.dataclass
+        class InheritOnly(Base):
+            pass
+
+        with self.assertRaises(ValidationError):
+            InheritOnly(-1)
+
+    def test_model_validator_empty_rejection_normalizes_everywhere(self):
+        @z.dataclass
+        class Model:
+            x: int
+
+            @z.model_validator
+            def reject(self) -> None:
+                raise ValidationError([])
+
+        entry_points = (
+            lambda: Model(1),
+            lambda: Model.parse({"x": 1}),
+            lambda: asyncio.run(Model.acreate(x=1)),
+        )
+        for entry in entry_points:
+            with self.subTest(entry=entry):
+                with self.assertRaises(ValidationError) as caught:
+                    entry()
+                issues = caught.exception.issues
+                self.assertEqual(len(issues), 1)
+                self.assertEqual(
+                    (issues[0].code, issues[0].message, issues[0].path),
+                    ("custom", "Invalid value", ()),
+                )
+        self.assertIsInstance(Model.safe_parse({"x": 1}), Failure)
+
+        # Non-None return still raises TypeError, not a validation issue.
+        @z.dataclass
+        class BadReturn:
+            x: int
+
+            @z.model_validator
+            def check(self):
+                return 1
+
+        with self.assertRaisesRegex(TypeError, "return None"):
+            BadReturn(1)
+
+    def test_reserved_internal_field_names_rejected(self):
+        for name in (
+            "__zodish_model_validator__",
+            "__zodish_codec_cache__",
+            "__zodish_validated_dataclass__",
+            "__signature__",
+        ):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "reserved"):
+                    z.create_model("Dynamic", {name: z.integer().default(1)})
+                with self.assertRaisesRegex(ValueError, "reserved"):
+                    z.dataclass(type(
+                        "ReservedModel",
+                        (),
+                        {"__annotations__": {name: int}, name: 1},
+                    ))
+
+        # slots=True models also reject before replacing member descriptors.
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            @z.dataclass(slots=True)
+            class Slotted:
+                __zodish_codec_cache__: int = 1
 
 
 if __name__ == "__main__":
