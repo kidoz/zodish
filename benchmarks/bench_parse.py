@@ -19,6 +19,7 @@ import datetime as dt
 import json
 import statistics
 import time
+import tracemalloc
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Protocol
@@ -115,7 +116,12 @@ def scenarios() -> list[Scenario]:
     recursive: Schema[Any, Any] = z.lazy(
         lambda: z.object({"value": z.integer(), "children": recursive.array()}),
     )
+    failure = user.safe_parse({"id": -1, "name": "", "tags": ["admin", 1]})
+    assert isinstance(failure, Failure)
+    assert failure.error.issues  # Warm materialization to isolate serialization.
     return [
+        Scenario("error_serialize", _Operation(lambda err: err.to_dict()), failure.error, 2_000),
+        Scenario("codec_build", _Operation(z.codecs.dataclass), BenchUser, 100),
         Scenario("string_success", z.string().min(3).max(32), "hello", 20_000),
         Scenario(
             "object_success",
@@ -198,6 +204,7 @@ def measure(scenario: Scenario, *, iterations: int, repeat: int) -> dict[str, An
     return {
         "name": scenario.name,
         "iterations": iterations,
+        "elapsed_seconds": elapsed,
         "repeats": repeat,
         "operations_per_second": operations_per_second,
         "microseconds_per_operation": elapsed / iterations * 1_000_000,
@@ -226,6 +233,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--iterations", type=_positive_int, help="override per-scenario counts")
     parser.add_argument("--repeat", type=_positive_int, help="timed repetitions per scenario")
     parser.add_argument("--filter", help="only run scenarios whose name contains this text")
+    parser.add_argument("--memory", action="store_true", help="sample peak traced Python bytes")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of a table")
     parser.add_argument("--smoke", action="store_true", help="use minimal counts for CI")
     args = parser.parse_args(argv)
@@ -242,7 +250,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         iterations = args.iterations if args.iterations is not None else scenario.iterations
         if args.smoke:
             iterations = min(iterations, 50)
-        results.append(measure(scenario, iterations=iterations, repeat=repeat))
+        result = measure(scenario, iterations=iterations, repeat=repeat)
+        if args.memory:
+            # Separate allocation sampling so tracing never affects timed runs.
+            tracemalloc.start()
+            try:
+                scenario.call()
+                result["peak_python_bytes"] = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        results.append(result)
 
     if args.json:
         print(json.dumps(results, indent=2, sort_keys=True))
@@ -257,6 +274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{result['operations_per_second']:>14,.0f} "
             f"{result['microseconds_per_operation']:>10.2f} "
             f"{result['items_per_second']:>14,.0f}"
+            + (f"  {result['peak_python_bytes']:,} B peak" if args.memory else "")
         )
     return 0
 

@@ -68,6 +68,16 @@ pyperf refuses to overwrite an existing output file; use a new filename for each
 run. Compare matching benchmark names across revisions using `compare_to`.
 Use `summarize.py` to compare libraries within one result file.
 
+## Parse time and peak allocations
+
+Run `python benchmarks/bench_parse.py --json --memory --repeat 7` to record
+median wall time and operations per second. A separate untimed call samples
+peak traced Python bytes after warmup. This excludes Rust allocations and
+can report zero when the operation reuses existing objects. The
+`codec_build` scenario constructs a fresh codec. `dataclass_encode` reuses
+one. `object_failure_issues` includes materialization, while `error_serialize`
+starts with a materialized error.
+
 ## Scenarios and fairness
 
 | Scenario | Zodish | Pydantic | msgspec | Marshmallow |

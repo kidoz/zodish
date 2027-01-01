@@ -1,5 +1,9 @@
 # Recorded benchmark runs
 
+## 2027-01-01 · Zodish 1.1.0 on macOS ARM64
+
+[Paired measurements against 1.0.3](2027-01-01-macos-arm64-1.1.0.md) · [Samples](2027-01-01-macos-arm64-1.1.0.json)
+
 ## 2026-10-21: Release async harness, macOS ARM64, CPython 3.14.8
 
 - [Async summary and synchronous comparison](2026-10-21-macos-arm64-async-release.md)
