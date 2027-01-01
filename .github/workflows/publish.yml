@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to publish (for example v1.0.2)"
+        description: "Existing release tag to publish (for example v1.0.3)"
         required: true
         type: string
 
@@ -94,6 +94,7 @@ jobs:
         with:
           name: dist-sdist
           path: dist/*.tar.gz
+          if-no-files-found: error
 
   build-wheels:
     name: Build wheels (${{ matrix.os }} / ${{ matrix.target }} / ${{ matrix.manylinux }})
@@ -163,6 +164,7 @@ jobs:
         with:
           name: dist-${{ matrix.os }}-${{ matrix.target }}-${{ matrix.manylinux }}
           path: dist/*.whl
+          if-no-files-found: error
 
   build-free-threaded-wheels:
     name: Build free-threaded wheels (${{ matrix.os }} / ${{ matrix.target }} / ${{ matrix.python }})
@@ -238,6 +240,7 @@ jobs:
         with:
           name: dist-free-threaded-${{ matrix.os }}-${{ matrix.target }}-${{ matrix.python }}
           path: dist/*.whl
+          if-no-files-found: error
 
   verify-artifacts:
     name: Verify distribution artifacts
@@ -260,8 +263,47 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.14'
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: ${{ env.RELEASE_RUST }}
+      - name: Install pinned build backend for sdist smoke test
+        run: python -m pip install 'maturin==1.16.0'
       - name: Verify distribution artifacts
-        run: python scripts/verify_dist.py dist
+        run: python scripts/verify_dist.py dist --expect-wheels 17
+      - name: Verify release wheel matrix
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          wheels = [path.name for path in Path("dist").glob("*.whl")]
+          abi3 = [name for name in wheels if "-cp314-abi3-" in name]
+          ft = [name for name in wheels if name not in abi3]
+
+          def count_matching(items: list[str], tag: str, *parts: str) -> int:
+              return sum(
+                  1 for name in items if tag in name and all(part in name for part in parts)
+              )
+
+          abi3_groups = (
+              ("manylinux", "x86_64"), ("manylinux", "aarch64"),
+              ("musllinux", "x86_64"), ("musllinux", "aarch64"),
+              ("macosx", "x86_64"), ("macosx", "arm64"), ("win_amd64",),
+          )
+          abi3_counts = [count_matching(abi3, "", *group) for group in abi3_groups]
+          if len(abi3) != 7 or abi3_counts != [1] * 7:
+              raise SystemExit(f"unexpected abi3 wheel matrix: {abi3_counts}, {abi3}")
+
+          ft_platforms = (
+              ("manylinux", "x86_64"), ("manylinux", "aarch64"),
+              ("macosx", "arm64"), ("macosx", "x86_64"), ("win_amd64",),
+          )
+          for py_tag in ("cp314-cp314t", "cp315-cp315t"):
+              ft_counts = [count_matching(ft, py_tag, *group) for group in ft_platforms]
+              if ft_counts != [1] * len(ft_platforms):
+                  raise SystemExit(f"unexpected {py_tag} matrix: {ft_counts}, {ft}")
+          print("wheel matrix ok: 7 abi3 + 10 free-threaded wheels")
+          PY
       - name: Verify build provenance
         env:
           GH_TOKEN: ${{ github.token }}
@@ -276,6 +318,23 @@ jobs:
               --source-digest "$VERIFIED_COMMIT" \
               --deny-self-hosted-runners
           done
+      - name: Smoke-test the Linux x86_64 abi3 wheel and sdist
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/zodish-wheel-smoke
+          /tmp/zodish-wheel-smoke/bin/python -m pip install --no-index --no-deps --force-reinstall \
+            dist/*-cp314-abi3-*manylinux*x86_64*.whl
+          /tmp/zodish-wheel-smoke/bin/python examples/verify_native.py
+          /tmp/zodish-wheel-smoke/bin/python -m unittest discover -s tests -v
+          /tmp/zodish-wheel-smoke/bin/python examples/quickstart.py
+
+          python -m pip uninstall -y zodish
+          python -m pip install --no-index --no-deps --no-cache-dir --no-build-isolation --force-reinstall \
+            dist/*.tar.gz
+          python examples/verify_native.py
+          python -m unittest discover -s tests -v
+          python examples/quickstart.py
       - name: Store verified distributions
         id: verified
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

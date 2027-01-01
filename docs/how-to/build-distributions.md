@@ -31,8 +31,11 @@ just dist         # build the wheel and sdist
 just dist-check   # build and verify contents
 ```
 
-`just dist-check` verifies the wheel layout, stable ABI tag, sdist contents, and
-version agreement.
+`just dist-check` verifies the wheel layout, ABI tag, `METADATA`/`WHEEL`/`RECORD`
+consistency and hashes, non-empty native extension, sdist contents and member
+safety, and version agreement. `scripts/verify_dist.py dist --expect-wheels N`
+also enforces an exact wheel count, unique tag triples, one sdist, and no stray
+files in the distribution directory.
 
 ## Verify in a clean environment
 
@@ -52,11 +55,15 @@ published, or when the workflow is dispatched manually.
 
 1. Sync the `pyproject.toml` and `Cargo.toml` versions and update `CHANGELOG.md`.
 2. Create and publish a GitHub release whose tag matches the version, for
-   example `v1.0.2`.
+   example `v1.0.3`.
 3. The workflow verifies the manifest versions and release tag, builds the
    sdist, builds abi3 wheels for glibc and musllinux Linux (x86_64 and aarch64),
-   macOS (x86_64 and arm64), and Windows x64, verifies every artifact, and
-   publishes with PyPI trusted publishing.
+   macOS (x86_64 and arm64), and Windows x64, and builds and smoke-tests the
+   free-threaded wheels on their native runners. It then checks artifact
+   integrity (`verify_dist.py --expect-wheels 17`), the expected 7 abi3 + 10
+   free-threaded platform matrix, and build provenance against the workflow and
+   release commit, smoke-tests the Linux x86_64 abi3 wheel and sdist in clean
+   environments, and publishes with PyPI trusted publishing.
 
 PyPI must have a trusted publisher configured for this repository:
 
@@ -69,7 +76,7 @@ PyPI must have a trusted publisher configured for this repository:
 
 The publish job uses `id-token: write` and no API token. A manual dispatch
 also publishes. Only retry a failed release from its existing tag, for example
-`gh workflow run publish.yml --ref v1.0.2 -f tag=v1.0.2`. The workflow checks
+`gh workflow run publish.yml --ref v1.0.3 -f tag=v1.0.3`. The workflow checks
 that the [dispatch ref](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 and the tag resolve to the same commit. PyPI may reject files already uploaded.
 

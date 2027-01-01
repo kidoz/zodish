@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import argparse
+import base64
+import csv
+import hashlib
+import io
+import re
+import stat
 import sys
 import tarfile
 import tomllib
 import zipfile
+from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 
 
@@ -98,6 +106,23 @@ def _reject_build_outputs(names: set[str], artifact: Path) -> None:
             raise SystemExit(f"{artifact.name} contains a local build output: {name}")
 
 
+def _reject_unsafe_name(name: str, artifact: Path) -> None:
+    path = PurePosixPath(name)
+    if (
+        not name
+        or "\\" in name
+        or path.is_absolute()
+        or ".." in path.parts
+        or (path.parts and ":" in path.parts[0])
+    ):
+        raise SystemExit(f"{artifact.name} contains an unsafe path: {name}")
+
+
+def _sha256_digest(data: bytes) -> str:
+    encoded = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return "sha256=" + encoded.decode("ascii")
+
+
 def _wheel_version(wheel: Path) -> str:
     parts = wheel.name.split("-")
     if len(parts) < 5:
@@ -108,11 +133,20 @@ def _wheel_version(wheel: Path) -> str:
 def _verify_wheel_tag(wheel: Path) -> None:
     parts = wheel.stem.split("-")
     if len(parts) >= 5 and "abi3" in parts:
-        return
-    if len(parts) >= 5:
         python_tag, abi_tag = parts[-3], parts[-2]
         if (
-            python_tag.startswith("cp3")
+            abi_tag == "abi3"
+            and python_tag.startswith("cp")
+            and python_tag[2:].isdigit()
+            and int(python_tag[2:]) >= 314
+        ):
+            return
+    elif len(parts) >= 5:
+        python_tag, abi_tag = parts[-3], parts[-2]
+        if (
+            python_tag.startswith("cp")
+            and python_tag[2:].isdigit()
+            and int(python_tag[2:]) >= 314
             and abi_tag == f"{python_tag}t"
         ):
             return
@@ -123,21 +157,114 @@ def _verify_wheel_tag(wheel: Path) -> None:
 
 def verify_wheel(wheel: Path) -> str:
     with zipfile.ZipFile(wheel) as archive:
-        names = set(archive.namelist())
-    _reject_build_outputs(names, wheel)
-    _require(names, WHEEL_REQUIRED, wheel)
-    natives = {
-        name
-        for name in names
-        if name.startswith("zodish/_native.") and name.endswith((".so", ".pyd"))
-    }
-    if len(natives) != 1:
-        raise SystemExit(
-            f"{wheel.name} must contain exactly one native extension, found {sorted(natives)}"
+        infos = archive.infolist()
+        names_list = [info.filename for info in infos]
+        names = set(names_list)
+        if len(names_list) != len(names):
+            raise SystemExit(f"{wheel.name} contains duplicate entries")
+        for info in infos:
+            _reject_unsafe_name(info.filename, wheel)
+            mode = info.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                raise SystemExit(f"{wheel.name} contains a symlink entry: {info.filename}")
+        _reject_build_outputs(names, wheel)
+        _require(names, WHEEL_REQUIRED, wheel)
+        natives = {
+            name
+            for name in names
+            if name.startswith("zodish/_native.") and name.endswith((".so", ".pyd"))
+        }
+        if len(natives) != 1:
+            raise SystemExit(
+                f"{wheel.name} must contain exactly one native extension, found {sorted(natives)}"
+            )
+        native_name = next(iter(natives))
+        if archive.getinfo(native_name).file_size == 0:
+            raise SystemExit(f"{wheel.name} has an empty native extension: {native_name}")
+
+        file_names = {name for name in names if not name.endswith("/")}
+        dist_info_dirs = {
+            PurePosixPath(name).parts[0]
+            for name in file_names
+            if PurePosixPath(name).parts[0].endswith(".dist-info")
+        }
+        if len(dist_info_dirs) != 1:
+            raise SystemExit(f"{wheel.name} must contain one dist-info directory")
+        dist_info = next(iter(dist_info_dirs))
+        metadata_name = f"{dist_info}/METADATA"
+        wheel_meta_name = f"{dist_info}/WHEEL"
+        record_name = f"{dist_info}/RECORD"
+        _require(
+            file_names,
+            {metadata_name, wheel_meta_name, record_name},
+            wheel,
         )
+        # Maturin bundles the GCC runtime alongside the extension on musl.
+        musl = wheel.stem.split("-")[-1].startswith("musllinux_")
+        for name in file_names:
+            if musl and re.fullmatch(r"zodish\.libs/libgcc_s-[0-9a-f]{8}\.so\.1", name):
+                continue
+            if not (name.startswith("zodish/") or name.startswith(f"{dist_info}/")):
+                raise SystemExit(f"{wheel.name} contains an unexpected entry: {name}")
+
+        version = _wheel_version(wheel)
+        metadata = BytesParser().parsebytes(archive.read(metadata_name))
+        meta_name = metadata["Name"] or ""
+        normalized_name = meta_name.replace("_", "-").replace(".", "-").lower()
+        if normalized_name != "zodish":
+            raise SystemExit(f"{wheel.name} METADATA Name is {meta_name!r}, expected 'zodish'")
+        if str(metadata["Version"]) != version:
+            raise SystemExit(
+                f"{wheel.name} METADATA Version {metadata['Version']!r} "
+                f"does not match filename version {version!r}"
+            )
+        wheel_meta = archive.read(wheel_meta_name).decode("utf-8")
+        tags = {
+            line.partition(":")[2].strip()
+            for line in wheel_meta.splitlines()
+            if line.startswith("Tag:")
+        }
+        # A manylinux filename can compress multiple platform tags with
+        # dots. WHEEL records each supported platform on its own Tag line.
+        python_tag, abi_tag, platforms = wheel.stem.split("-")[-3:]
+        expected = {f"{python_tag}-{abi_tag}-{platform}" for platform in platforms.split(".")}
+        if missing := expected - tags:
+            raise SystemExit(f"{wheel.name} WHEEL Tags do not include {sorted(missing)}")
+        if extra := tags - expected:
+            raise SystemExit(f"{wheel.name} WHEEL has unexpected tags: {sorted(extra)}")
+        if "Root-Is-Purelib: false" not in wheel_meta:
+            raise SystemExit(f"{wheel.name} WHEEL must declare Root-Is-Purelib: false")
+
+        record_rows = list(csv.reader(io.StringIO(archive.read(record_name).decode("utf-8"))))
+        record: dict[str, tuple[str, str]] = {}
+        for row in record_rows:
+            if len(row) != 3:
+                raise SystemExit(f"{wheel.name} has a malformed RECORD row: {row!r}")
+            path, hash_value, size_value = row
+            _reject_unsafe_name(path, wheel)
+            if path in record:
+                raise SystemExit(f"{wheel.name} RECORD has duplicate path: {path}")
+            record[path] = (hash_value, size_value)
+        if set(record) != file_names:
+            unrecorded = sorted(file_names - set(record))
+            missing_from_wheel = sorted(set(record) - file_names)
+            raise SystemExit(
+                f"{wheel.name} RECORD coverage mismatch "
+                f"(unrecorded: {unrecorded}, missing from wheel: {missing_from_wheel})"
+            )
+        for name in sorted(file_names):
+            expected_hash, expected_size = record[name]
+            if name == record_name:
+                if expected_hash or expected_size:
+                    raise SystemExit(f"{wheel.name} RECORD entry for itself must be unhashed")
+                continue
+            data = archive.read(name)
+            if expected_hash != _sha256_digest(data) or expected_size != str(len(data)):
+                raise SystemExit(f"{wheel.name} RECORD hash/size mismatch for {name}")
+
     _verify_wheel_tag(wheel)
-    print(f"wheel ok: {wheel.name} ({natives.pop()})")
-    return _wheel_version(wheel)
+    print(f"wheel ok: {wheel.name} ({native_name})")
+    return version
 
 
 def verify_sdist(sdist: Path) -> str:
@@ -145,6 +272,12 @@ def verify_sdist(sdist: Path) -> str:
         members = archive.getmembers()
         if any(PurePosixPath(m.name).name == ".ai-standard-install.json" for m in members):
             raise SystemExit(f"{sdist.name} contains local .ai-standard-install.json metadata")
+        for member in members:
+            _reject_unsafe_name(member.name, sdist)
+            if not (member.isfile() or member.isdir()):
+                raise SystemExit(
+                    f"{sdist.name} contains a non-regular member: {member.name}"
+                )
         names = {member.name for member in members if member.isfile()}
         _reject_build_outputs(names, sdist)
         pyprojects = sorted(
@@ -156,6 +289,9 @@ def verify_sdist(sdist: Path) -> str:
             raise SystemExit(f"{sdist.name} must contain one top-level pyproject.toml")
         root = PurePosixPath(pyprojects[0]).parent
         _require(names, {str(root / name) for name in SDIST_REQUIRED}, sdist)
+        for name in names:
+            if PurePosixPath(name).parts[0] != root.name:
+                raise SystemExit(f"{sdist.name} contains an entry outside {root.name}: {name}")
         pyproject_file = archive.extractfile(str(root / "pyproject.toml"))
         cargo_file = archive.extractfile(str(root / "Cargo.toml"))
         if pyproject_file is None or cargo_file is None:
@@ -169,21 +305,44 @@ def verify_sdist(sdist: Path) -> str:
         raise SystemExit(
             f"version mismatch: pyproject {python_version}, Cargo.toml {cargo_version}"
         )
+    names_match = (
+        pyproject["project"].get("name") == "zodish"
+        and cargo["package"].get("name") == "zodish-core"
+    )
+    if not names_match:
+        raise SystemExit(f"{sdist.name} has unexpected project or crate package name")
     expected_root = f"zodish-{python_version}"
     if root.name != expected_root:
         raise SystemExit(f"{sdist.name} root is {root.name!r}, expected {expected_root!r}")
+    if sdist.name != f"{expected_root}.tar.gz":
+        raise SystemExit(f"sdist filename {sdist.name!r} does not match {expected_root!r}")
     print(f"sdist ok: {sdist.name} ({python_version})")
     return python_version
 
 
 def main(argv: list[str] | None = None) -> int:
-    dist = Path(argv[0]) if argv else Path("dist")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dist", nargs="?", default="dist", type=Path)
+    parser.add_argument("--expect-wheels", type=int, default=None)
+    args = parser.parse_args(argv)
+    dist: Path = args.dist
     if not dist.is_dir():
         raise SystemExit(f"distribution directory not found: {dist}")
     wheels = _all(dist, "*.whl")
-    sdists = _all(dist, "*.tar.gz")
+    sdists = sorted(dist.glob("*.tar.gz"))
+    if len(sdists) != 1:
+        raise SystemExit(f"expected exactly one sdist in {dist}, found {len(sdists)}")
+    expected_wheels: int | None = args.expect_wheels
+    if expected_wheels is not None and len(wheels) != expected_wheels:
+        raise SystemExit(f"expected {expected_wheels} wheels in {dist}, found {len(wheels)}")
+    tag_triples = {tuple(wheel.stem.split("-")[-3:]) for wheel in wheels}
+    if len(tag_triples) != len(wheels):
+        raise SystemExit("wheels must have unique platform/ABI tag triples")
+    entries = list(dist.iterdir())
+    if any(not entry.is_file() for entry in entries) or len(entries) != len(wheels) + 1:
+        raise SystemExit(f"{dist} contains stray files or directories")
     wheel_versions = {verify_wheel(wheel) for wheel in wheels}
-    sdist_versions = {verify_sdist(sdist) for sdist in sdists}
+    sdist_versions = {verify_sdist(sdists[0])}
     versions = wheel_versions | sdist_versions
     if len(versions) != 1:
         raise SystemExit(

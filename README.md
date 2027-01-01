@@ -753,7 +753,7 @@ maturin sdist --out dist
 python scripts/verify_dist.py dist
 ```
 
-Artifacts are written to `dist/`. `just dist` runs the two maturin build commands when maturin is already installed, and `just dist-check` also verifies the wheel layout, stable ABI tag, sdist contents, and version agreement. In a clean environment, install an artifact and run `python examples/verify_native.py` to verify that the compiled Rust extension loads and can parse a value.
+Artifacts are written to `dist/`. `just dist` runs the two maturin build commands when maturin is already installed, and `just dist-check` also verifies the wheel layout, ABI tag, `METADATA`/`WHEEL`/`RECORD` consistency and hashes, non-empty native binary, sdist contents and member safety, and version agreement. In a clean environment, install an artifact and run `python examples/verify_native.py` to verify that the compiled Rust extension loads and can parse a value.
 
 ## Stability & Versioning
 
