@@ -11,6 +11,22 @@ from zodish import (
 
 
 class JSONSchemaTests(unittest.TestCase):
+    def test_union_requiredness_uses_first_successful_branch(self):
+        defaulted, optional = z.integer().default(2), z.string().optional()
+        for options, output in (
+            ((defaulted, optional), {"age": 2}),
+            ((optional, defaulted), {}),
+            ((z.boolean(), defaulted, optional), {"age": 2}),
+        ):
+            schema = z.object({"age": z.union(*options).wire("years")})
+            self.assertEqual(schema.parse({}), output)
+            for target in ("draft-2020-12", "openapi-3.0"):
+                with self.subTest(output=output, target=target):
+                    encoded = schema.to_json_schema(io="input", target=target)
+                    self.assertNotIn("years", encoded.get("required", []))
+                    decoded = schema.to_json_schema(io="output", target=target)
+                    self.assertEqual("age" in decoded.get("required", []), bool(output))
+
     def test_empty_tuple_prefix_is_omitted(self):
         for io in ("input", "output"):
             with self.subTest(io=io):

@@ -62,7 +62,9 @@ schema.to_json_schema(...)
 - `optional` is represented through object `required` lists; it has no standalone
   JSON Schema equivalent.
 - Defaults are emitted as `default`; output mode requires a field whose default
-  guarantees a value.
+  guarantees a value. In a union, the first branch that accepts a missing
+  field determines whether the output includes it. A default before an
+  optional branch supplies the key. An optional branch first omits it.
 
 ## Metadata
 

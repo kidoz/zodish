@@ -231,39 +231,8 @@ def _inner_schema(schema: Schema[Any, Any], node: NativeSchema) -> Schema[Any, A
 
 
 def _node_accepts_missing(node: NativeSchema, io: JSONSchemaIO) -> bool:
-    kind = node.kind
-    if kind == "lazy":
-        target = _lazy_target(node)
-        return False if target is None else _node_accepts_missing(
-            target._node, io,
-        )
-    if kind == "wire":
-        return _node_accepts_missing(node.children[0], io)
-    if kind == "optional":
-        return True
-    if kind == "nonoptional":
-        return False
-    if kind == "required_output":
-        return io == "input" and _node_missing_output(node.children[0]) is True
-    if kind in ("catch", "async_catch"):
-        if _node_accepts_missing(node.children[0], io):
-            return True
-        return io == "input"
-    if kind in ("default", "default_factory", "async_default_factory"):
-        return io == "input"
-    if kind in _CONSTRAINT_KINDS or kind in ("nullable", "coerce", "string_bool"):
-        return _node_accepts_missing(node.children[0], io)
-    if kind == "union":
-        return any(_node_accepts_missing(child, io) for child in node.children)
-    if kind in (
-        "pipe", "refine", "super_refine", "transform", "overwrite",
-        "async_refine", "async_super_refine", "async_transform",
-        "async_overwrite", "context_refine", "context_super_refine",
-        "context_transform", "async_context_refine", "async_context_super_refine",
-        "async_context_transform",
-    ):
-        return _node_accepts_missing(node.children[0], io)
-    return False
+    outcome = _node_missing_output(node)
+    return outcome is not None if io == "input" else outcome is False
 
 
 def _node_missing_output(node: NativeSchema) -> bool | None:
@@ -284,6 +253,8 @@ def _node_missing_output(node: NativeSchema) -> bool | None:
     if kind in ("default", "default_factory", "async_default_factory"):
         return True
     if kind == "union":
+        # The first branch accepting MISSING decides whether the key
+        # is emitted. A later optional branch cannot undo a default.
         for child in node.children:
             result = _node_missing_output(child)
             if result is not None:
@@ -300,7 +271,9 @@ def _node_missing_output(node: NativeSchema) -> bool | None:
     if kind in _CONSTRAINT_KINDS or kind in (
         "wire", "nullable", "coerce", "string_bool", "refine", "super_refine",
         "transform", "overwrite", "async_refine", "async_super_refine",
-        "async_transform", "async_overwrite",
+        "async_transform", "async_overwrite", "context_refine", "context_super_refine",
+        "context_transform", "async_context_refine", "async_context_super_refine",
+        "async_context_transform",
     ):
         return _node_missing_output(node.children[0])
     return None
