@@ -99,9 +99,13 @@ runtime inputs beyond what the type checker sees.
 
 ## Static typing
 
-`Schema[Out, In]` tracks parsed output and accepted input types for primitives,
-homogeneous collections, transforms, preprocessors, and wrappers. `In` defaults
-to `Out`, so `Schema[T]` remains valid when input and output types match.
+`Schema[Out, In, Encoded]` tracks parsed output, input and the result of
+`encode()` or `encode_async()`. `In` defaults to `Out` and `Encoded` defaults to
+`In`, so `Schema[T]` and `Schema[Out, In]` remain valid. For example,
+`z.set(z.integer())` parses to `set[int]` and encodes to `list[int]`.
+Maps and keyed records with an ISO date key codec encode date keys as strings.
+The type parameters describe successful results. One-way schemas still raise
+`TypeError` on encoding.
 
 `default()` and `default_factory()` accept input-typed values. After a transform,
 pass the pre-transform type or apply the default before the transform.

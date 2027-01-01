@@ -505,12 +505,15 @@ Container and composition schemas retain their children:
 
 ## Static typing
 
-`Schema[Out, In]` tracks parsed output and accepted input types for primitives,
-homogeneous collections (including sets and maps), transforms, preprocessors,
-and wrappers. `In` defaults
-to `Out`, so `Schema[T]` is valid when input and output types match.
-`CodecSchema[Out, In]` follows the same convention: `Out` is the decoded type and
-`In` is the encoded type.
+`Schema[Out, In, Encoded]` tracks parsed output, input and the result of
+`encode()` or `encode_async()`. `In` defaults to `Out` and `Encoded` defaults to
+`In`, so `Schema[T]` and `Schema[Out, In]` remain valid. For example,
+`z.set(z.integer())` parses to `set[int]` and encodes to `list[int]`.
+Maps and keyed records with an ISO date key codec encode date keys as strings.
+The type parameters describe successful results. One-way schemas still raise
+`TypeError` on encoding.
+
+For `CodecSchema[Out, In]`, `Out` is the decoded type and `In` is the encoded type.
 
 Type checkers cannot generally derive a new `TypedDict` from a dictionary of
 schema instances. Plain objects return `dict[str, Any]`; use

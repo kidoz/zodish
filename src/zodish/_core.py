@@ -176,8 +176,8 @@ def _field_wire(node: NativeSchema) -> str | None:
 
 
 @dataclass(frozen=True)
-class Schema[Out, In = Out]:
-    """Immutable schema; ``Out`` is the parsed type and ``In`` the input type."""
+class Schema[Out, In = Out, Encoded = In]:
+    """Immutable schema with parsed, input and encoded value types."""
 
     _node: NativeSchema = field(repr=False)
     _inner: Schema[Any, Any] | None = field(
@@ -186,6 +186,22 @@ class Schema[Out, In = Out]:
     _meta: Mapping[str, Any] = field(
         default_factory=dict, repr=False, kw_only=True, compare=False,
     )
+
+    if not TYPE_CHECKING:
+        @classmethod
+        def __class_getitem__(cls, args: Any) -> Any:
+            # CPython 3.14 can leave a default like Encoded = In as a
+            # free TypeVar. In particular that breaks class X[T](Schema[T, T]).
+            params = cls.__type_params__
+            values = args if isinstance(args, tuple) else (args,)
+            for param in params[len(values):]:
+                if not param.has_default():
+                    break
+                default = param.__default__
+                if default in params[:len(values)]:
+                    default = values[params.index(default)]
+                values += (default,)
+            return super().__class_getitem__(values)
 
     def __post_init__(self) -> None:
         builtins.object.__setattr__(
@@ -211,24 +227,24 @@ class Schema[Out, In = Out]:
             raise TypeError("Description must be a string")
         return self.meta({"description": description})
 
-    def brand[Brand](self, newtype: Callable[[Out], Brand]) -> Schema[Brand, In]:
+    def brand[Brand](self, newtype: Callable[[Out], Brand]) -> Schema[Brand, In, Encoded]:
         """Apply a typing-only ``NewType`` brand to parsed output."""
         _brand_argument(newtype)
-        return Schema[Brand, In](self._node, _inner=self, _meta=self._meta)
+        return Schema[Brand, In, Encoded](self._node, _inner=self, _meta=self._meta)
 
-    def wire(self, name: str) -> Schema[Out, In]:
+    def wire(self, name: str) -> Schema[Out, In, Encoded]:
         """Use ``name`` for this field's input key in an object shape."""
         if not isinstance(name, str):
             raise TypeError("Wire name must be a string")
         if _field_wire(self._node) is not None:
             raise ValueError("Schema already has a wire name")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("wire", (self._node,), (name,)),
             _inner=self,
             _meta=self._meta,
         )
 
-    def wire_names(self, names: Sequence[str]) -> Schema[Out, In]:
+    def wire_names(self, names: Sequence[str]) -> Schema[Out, In, Encoded]:
         """Accept a field from any named input key; encode with the first name."""
         if isinstance(names, (str, builtins.bytes)):
             raise TypeError("Wire names must be a sequence of strings")
@@ -241,7 +257,7 @@ class Schema[Out, In = Out]:
             raise ValueError("Wire names must be unique")
         if _field_wire(self._node) is not None:
             raise ValueError("Schema already has a wire name")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("wire", (self._node,), (names,)),
             _inner=self,
             _meta=self._meta,
@@ -414,7 +430,7 @@ class Schema[Out, In = Out]:
         """Return whether JSON text parses and validates."""
         return self.safe_parse_json(data, context=context).success
 
-    def encode(self, value: Out) -> In:
+    def encode(self, value: Out) -> Encoded:
         """Encode a decoded value when the schema is reversible.
 
         Transforms, refinements, coercions, defaults, catches, pipes,
@@ -426,16 +442,16 @@ class Schema[Out, In = Out]:
         node = _encode_node_for(self)
         if node is None:
             raise TypeError("Schema has no reversible encoder")
-        return cast(In, node.parse(value, MISSING, Issue, ValidationError))
+        return cast(Encoded, node.parse(value, MISSING, Issue, ValidationError))
 
-    def safe_encode(self, value: Out) -> Success[In] | Failure:
+    def safe_encode(self, value: Out) -> Success[Encoded] | Failure:
         """Catch validation errors only; programming errors remain visible."""
         try:
             return Success(self.encode(value))
         except ValidationError as error:
             return Failure(error)
 
-    async def encode_async(self, value: Out) -> In:
+    async def encode_async(self, value: Out) -> Encoded:
         """Encode through the reverse graph, awaiting async callbacks."""
         from ._codecs import _encode_node_for
 
@@ -443,9 +459,9 @@ class Schema[Out, In = Out]:
         if node is None:
             raise TypeError("Schema has no reversible encoder")
         session = AsyncSession(node, value, MISSING, Issue, ValidationError)
-        return cast(In, await drive(session))
+        return cast(Encoded, await drive(session))
 
-    async def safe_encode_async(self, value: Out) -> Success[In] | Failure:
+    async def safe_encode_async(self, value: Out) -> Success[Encoded] | Failure:
         """Catch validation errors from async encoding only."""
         try:
             return Success(await self.encode_async(value))
@@ -487,10 +503,10 @@ class Schema[Out, In = Out]:
         message: str = "Invalid value",
         *,
         path: Sequence[str | int] = (),
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Reject a parsed value; ``path`` is relative to the current location."""
         predicate = _sync_callback(predicate, "refine callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema(
                 "refine",
                 (self._node,),
@@ -506,13 +522,13 @@ class Schema[Out, In = Out]:
         message: str = "Invalid value",
         *,
         path: Sequence[str | int] = (),
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Asynchronously reject a parsed value; requires ``parse_async``."""
         if not callable(predicate):
             raise TypeError("refine_async callback must be callable")
         if inspect.isasyncgenfunction(predicate):
             raise TypeError("refine_async callback must not be an async generator")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema(
                 "async_refine",
                 (self._node,),
@@ -527,7 +543,7 @@ class Schema[Out, In = Out]:
         fn: Callable[[Out], Awaitable[
             Issue | list[Issue] | builtins.tuple[Issue, ...] | None
         ]],
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Asynchronously emit issues relative to the current location."""
         if not callable(fn):
             raise TypeError("super_refine_async callback must be callable")
@@ -535,7 +551,7 @@ class Schema[Out, In = Out]:
             raise TypeError(
                 "super_refine_async callback must not be an async generator",
             )
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("async_super_refine", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
@@ -544,30 +560,30 @@ class Schema[Out, In = Out]:
     def super_refine(
         self,
         fn: Callable[[Out], Issue | list[Issue] | builtins.tuple[Issue, ...] | None],
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Emit issues relative to the current location, or return ``None``."""
         fn = _sync_callback(fn, "super_refine callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("super_refine", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
         )
 
-    def transform[U](self, fn: Callable[[Out], U]) -> Schema[U, In]:
+    def transform[U](self, fn: Callable[[Out], U]) -> Schema[U, In, Encoded]:
         fn = _sync_callback(fn, "transform callback")
-        return Schema[U, In](
+        return Schema[U, In, Encoded](
             NativeSchema("transform", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
         )
 
-    def transform_async[U](self, fn: Callable[[Out], Awaitable[U]]) -> Schema[U, In]:
+    def transform_async[U](self, fn: Callable[[Out], Awaitable[U]]) -> Schema[U, In, Encoded]:
         """Asynchronously transform parsed output; requires ``parse_async``."""
         if not callable(fn):
             raise TypeError("transform_async callback must be callable")
         if inspect.isasyncgenfunction(fn):
             raise TypeError("transform_async callback must not be an async generator")
-        return Schema[U, In](
+        return Schema[U, In, Encoded](
             NativeSchema("async_transform", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
@@ -579,10 +595,10 @@ class Schema[Out, In = Out]:
         message: str = "Invalid value",
         *,
         path: Sequence[str | int] = (),
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Reject a parsed value using the current parse context."""
         predicate = _sync_callback(predicate, "context refine callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema(
                 "context_refine",
                 (self._node,),
@@ -598,10 +614,10 @@ class Schema[Out, In = Out]:
         message: str = "Invalid value",
         *,
         path: Sequence[str | int] = (),
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Asynchronously reject a value using the current parse context."""
         predicate = _async_callback(predicate, "async context refine callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema(
                 "async_context_refine",
                 (self._node,),
@@ -614,10 +630,10 @@ class Schema[Out, In = Out]:
     def super_refine_with_context(
         self,
         fn: Callable[[Out, Any], Issue | list[Issue] | builtins.tuple[Issue, ...] | None],
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Emit issues using the current parse context."""
         fn = _sync_callback(fn, "context super_refine callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("context_super_refine", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
@@ -628,10 +644,10 @@ class Schema[Out, In = Out]:
         fn: Callable[[Out, Any], Awaitable[
             Issue | list[Issue] | builtins.tuple[Issue, ...] | None
         ]],
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Asynchronously emit issues using the current parse context."""
         fn = _async_callback(fn, "async context super_refine callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("async_context_super_refine", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
@@ -639,10 +655,10 @@ class Schema[Out, In = Out]:
 
     def transform_with_context[U](
         self, fn: Callable[[Out, Any], U],
-    ) -> Schema[U, In]:
+    ) -> Schema[U, In, Encoded]:
         """Transform parsed output using the current parse context."""
         fn = _sync_callback(fn, "context transform callback")
-        return Schema[U, In](
+        return Schema[U, In, Encoded](
             NativeSchema("context_transform", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
@@ -650,19 +666,19 @@ class Schema[Out, In = Out]:
 
     def transform_with_context_async[U](
         self, fn: Callable[[Out, Any], Awaitable[U]],
-    ) -> Schema[U, In]:
+    ) -> Schema[U, In, Encoded]:
         """Asynchronously transform output using the current parse context."""
         fn = _async_callback(fn, "async context transform callback")
-        return Schema[U, In](
+        return Schema[U, In, Encoded](
             NativeSchema("async_context_transform", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
         )
 
-    def overwrite(self, fn: Callable[[Out], Out]) -> Schema[Out, In]:
+    def overwrite(self, fn: Callable[[Out], Out]) -> Schema[Out, In, Encoded]:
         """Transform a parsed value without changing its static type."""
         fn = _sync_callback(fn, "overwrite callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("overwrite", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
@@ -670,60 +686,62 @@ class Schema[Out, In = Out]:
 
     def overwrite_async(
         self, fn: Callable[[Out], Awaitable[Out]],
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Await a parsed-value change without changing its static type."""
         fn = _async_callback(fn, "overwrite_async callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("async_overwrite", (self._node,), (fn,)),
             _inner=self,
             _meta=self._meta,
         )
 
-    def pipe[U](self, other: Schema[U, Any]) -> Schema[U, In]:
+    def pipe[U](self, other: Schema[U, Any]) -> Schema[U, In, Encoded]:
         if not isinstance(other, Schema):
             raise TypeError("Pipe operand must be a schema")
-        return Schema[U, In](
+        return Schema[U, In, Encoded](
             NativeSchema("pipe", (self._node, other._node), ()),
             _inner=self,
             _meta=self._meta,
         )
 
-    def optional(self) -> Schema[Out | Missing, In | Missing]:
-        return Schema[Out | Missing, In | Missing](
+    def optional(self) -> Schema[Out | Missing, In | Missing, Encoded | Missing]:
+        return Schema[Out | Missing, In | Missing, Encoded | Missing](
             NativeSchema("optional", (self._node,), ()),
             _inner=self,
             _meta=self._meta,
         )
 
-    def nonoptional(self) -> Schema[Out, In]:
+    def nonoptional(self) -> Schema[Out, In, Encoded]:
         """Reject missing input before delegating to the wrapped schema."""
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("nonoptional", (self._node,), ()),
             _inner=self,
             _meta=self._meta,
         )
 
-    def nullable(self) -> Schema[Out | None, In | None]:
-        return Schema[Out | None, In | None](
+    def nullable(self) -> Schema[Out | None, In | None, Encoded | None]:
+        return Schema[Out | None, In | None, Encoded | None](
             NativeSchema("nullable", (self._node,), ()),
             _inner=self,
             _meta=self._meta,
         )
 
-    def nullish(self) -> Schema[Out | Missing | None, In | Missing | None]:
+    def nullish(
+        self,
+    ) -> Schema[Out | Missing | None, In | Missing | None, Encoded | Missing | None]:
         return self.nullable().optional()
 
-    def default(self, value: In) -> Schema[Out, In]:
+    def default(self, value: In) -> Schema[Out, In, Encoded]:
         """Snapshot ``value`` and validate a fresh copy for missing input."""
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("default", (self._node,), (_copy.deepcopy(value),)),
             _inner=self,
             _meta=self._meta,
         )
 
-    def default_factory(self, factory: Callable[[], In]) -> Schema[Out, In]:
+    def default_factory(self, factory: Callable[[], In]) -> Schema[Out, In, Encoded]:
         factory = _sync_callback(factory, "default_factory callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("default_factory", (self._node,), (factory,)),
             _inner=self,
             _meta=self._meta,
@@ -731,16 +749,16 @@ class Schema[Out, In = Out]:
 
     def default_factory_async(
         self, factory: Callable[[], Awaitable[In]],
-    ) -> Schema[Out, In]:
+    ) -> Schema[Out, In, Encoded]:
         """Await a factory for missing input, then validate its result."""
         factory = _async_callback(factory, "default_factory_async callback")
-        return Schema[Out, In](
+        return Schema[Out, In, Encoded](
             NativeSchema("async_default_factory", (self._node,), (factory,)),
             _inner=self,
             _meta=self._meta,
         )
 
-    def catch[U](self, fallback: U | Callable[[], U]) -> Schema[Out | U, In]:
+    def catch[U](self, fallback: U | Callable[[], U]) -> Schema[Out | U, In, Encoded]:
         """Return a fallback when validation fails; callback errors propagate.
 
         A callable fallback is invoked with no arguments.
@@ -749,7 +767,7 @@ class Schema[Out, In = Out]:
             fallback = _sync_callback(fallback, "catch fallback")
         else:
             fallback = _copy.deepcopy(fallback)
-        return Schema[Out | U, In](
+        return Schema[Out | U, In, Encoded](
             NativeSchema("catch", (self._node,), (fallback,)),
             _inner=self,
             _meta=self._meta,
@@ -757,31 +775,31 @@ class Schema[Out, In = Out]:
 
     def catch_async[U](
         self, fallback: Callable[[], Awaitable[U]],
-    ) -> Schema[Out | U, In]:
+    ) -> Schema[Out | U, In, Encoded]:
         """Await a fallback factory when validation fails."""
         fallback = _async_callback(fallback, "catch_async fallback")
-        return Schema[Out | U, In](
+        return Schema[Out | U, In, Encoded](
             NativeSchema("async_catch", (self._node,), (fallback,)),
             _inner=self,
             _meta=self._meta,
         )
 
-    def array(self) -> ArraySchema[Out, In]:
+    def array(self) -> ArraySchema[Out, In, Encoded]:
         from .schemas import ArraySchema
 
-        return ArraySchema[Out, In](
+        return ArraySchema[Out, In, Encoded](
             NativeSchema("array", (self._node,), ()),
             self,
         )
 
-    def or_[U, OtherIn](
-        self, other: Schema[U, OtherIn],
-    ) -> UnionSchema[Out | U, In | OtherIn]:
+    def or_[U, OtherIn, OtherEncoded](
+        self, other: Schema[U, OtherIn, OtherEncoded],
+    ) -> UnionSchema[Out | U, In | OtherIn, Encoded | OtherEncoded]:
         from .schemas import UnionSchema
 
         if not isinstance(other, Schema):
             raise TypeError("Union options must be schemas")
-        return UnionSchema[Out | U, In | OtherIn](
+        return UnionSchema[Out | U, In | OtherIn, Encoded | OtherEncoded](
             NativeSchema("union", (self._node, other._node), ()),
             (self, other),
         )

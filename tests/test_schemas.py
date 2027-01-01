@@ -2438,6 +2438,15 @@ class SchemaTests(unittest.TestCase):
                     )
                     z.dataclass(type("Model", (), {"check": method}))
 
+    def test_schema_generic_defaults_and_subclasses(self):
+        class Custom[T](Schema[T, T]):
+            pass
+
+        self.assertEqual(Custom[int].__parameters__, ())
+        self.assertEqual(Schema[int], Schema[int, int, int])
+        self.assertEqual(Schema[int, str], Schema[int, str, str])
+        self.assertEqual(z.MapSchema[str, int].__parameters__, ())
+
     def test_public_annotations_resolve(self):
         self.assertIn("params", get_type_hints(z.Issue))
         self.assertIn("path", get_type_hints(z.Issue))

@@ -431,7 +431,7 @@ class StringSchema(Schema[str, str]):
 
 
 @_dataclass(frozen=True)
-class NumberSchema[T: (int, float, int | float)](Schema[T, T]):
+class NumberSchema[T: (int, float, int | float)](Schema[T, T, T]):
     def min(self, bound: int | float, *, message: str | None = None) -> Self:
         _numeric_bound(bound)
         return self._wrap(
@@ -495,10 +495,10 @@ class NumberSchema[T: (int, float, int | float)](Schema[T, T]):
 
 
 @_dataclass(frozen=True)
-class ArraySchema[Out, In = Out](Schema[list[Out], list[In]]):
-    item: Schema[Out, In]
+class ArraySchema[Out, In = Out, Encoded = In](Schema[list[Out], list[In], list[Encoded]]):
+    item: Schema[Out, In, Encoded]
 
-    def unwrap(self) -> Schema[Out, In]:
+    def unwrap(self) -> Schema[Out, In, Encoded]:
         return self.item
 
     def min(self, length: int, *, message: str | None = None) -> Self:
@@ -532,12 +532,12 @@ class ArraySchema[Out, In = Out](Schema[list[Out], list[In]]):
 
 
 @_dataclass(frozen=True)
-class SetSchema[Out, In = Out](
-    Schema[builtins.set[Out], builtins.set[In]],
+class SetSchema[Out, In = Out, Encoded = In](
+    Schema[builtins.set[Out], builtins.set[In], list[Encoded]],
 ):
-    item: Schema[Out, In]
+    item: Schema[Out, In, Encoded]
 
-    def unwrap(self) -> Schema[Out, In]:
+    def unwrap(self) -> Schema[Out, In, Encoded]:
         return self.item
 
     def min(self, length: int, *, message: str | None = None) -> Self:
@@ -757,19 +757,19 @@ def instance_of[T](cls: type[T]) -> Schema[T, T]:
     return Schema[T, T](NativeSchema("instance", (), (cls,)))
 
 
-def array[Out, In](item: Schema[Out, In]) -> ArraySchema[Out, In]:
+def array[Out, In, Encoded](item: Schema[Out, In, Encoded]) -> ArraySchema[Out, In, Encoded]:
     if not isinstance(item, Schema):
         raise TypeError("Array item must be a schema")
-    return ArraySchema[Out, In](
+    return ArraySchema[Out, In, Encoded](
         NativeSchema("array", (item._node,), ()),
         item,
     )
 
 
-def set[Out, In](item: Schema[Out, In]) -> SetSchema[Out, In]:
+def set[Out, In, Encoded](item: Schema[Out, In, Encoded]) -> SetSchema[Out, In, Encoded]:
     if not isinstance(item, Schema):
         raise TypeError("Set item must be a schema")
-    return SetSchema[Out, In](
+    return SetSchema[Out, In, Encoded](
         NativeSchema("set", (item._node,), ()),
         item,
     )
@@ -852,7 +852,7 @@ class ObjectSchema(Schema[dict[str, Any], dict[str, Any]]):
 
 
 @_dataclass(frozen=True)
-class TypedObjectSchema[Shape](Schema[Shape, Shape]):
+class TypedObjectSchema[Shape](Schema[Shape, Shape, Shape]):
     shape: Mapping[str, Schema[Any, Any]]
     unknown_keys: UnknownKeys | Literal["catchall"] = "strip"
     _catchall: Schema[Any, Any] | None = field(default=None, repr=False)
@@ -948,32 +948,34 @@ class TypedObjectSchema[Shape](Schema[Shape, Shape]):
 
 
 @_dataclass(frozen=True)
-class RecordSchema[Out, In = Out](Schema[dict[str, Out], dict[str, In]]):
-    value_schema: Schema[Out, In]
+class RecordSchema[Out, In = Out, Encoded = In](
+    Schema[dict[str, Out], dict[str, In], dict[str, Encoded]],
+):
+    value_schema: Schema[Out, In, Encoded]
 
-    def unwrap(self) -> Schema[Out, In]:
+    def unwrap(self) -> Schema[Out, In, Encoded]:
         return self.value_schema
 
 
 @_dataclass(frozen=True)
-class KeyedRecordSchema[Key, Out, In = Out](
-    Schema[dict[Key, Out], dict[Key, In]],
+class KeyedRecordSchema[Key, Out, In = Out, KeyIn = Key, KeyEncoded = KeyIn, Encoded = In](
+    Schema[dict[Key, Out], dict[KeyIn, In], dict[KeyEncoded, Encoded]],
 ):
-    key_schema: Schema[Key, Any]
-    value_schema: Schema[Out, In]
+    key_schema: Schema[Key, KeyIn, KeyEncoded]
+    value_schema: Schema[Out, In, Encoded]
 
-    def unwrap(self) -> Schema[Out, In]:
+    def unwrap(self) -> Schema[Out, In, Encoded]:
         return self.value_schema
 
 
 @_dataclass(frozen=True)
-class MapSchema[Key, Out, In = Out](
-    Schema[dict[Key, Out], dict[Key, In]],
+class MapSchema[Key, Out, In = Out, KeyIn = Key, KeyEncoded = KeyIn, Encoded = In](
+    Schema[dict[Key, Out], dict[KeyIn, In], dict[KeyEncoded, Encoded]],
 ):
-    key_schema: Schema[Key, Any]
-    value_schema: Schema[Out, In]
+    key_schema: Schema[Key, KeyIn, KeyEncoded]
+    value_schema: Schema[Out, In, Encoded]
 
-    def unwrap(self) -> Schema[Out, In]:
+    def unwrap(self) -> Schema[Out, In, Encoded]:
         return self.value_schema
 
 
@@ -981,7 +983,8 @@ class MapSchema[Key, Out, In = Out](
 class TupleSchema[
     Out = builtins.tuple[Any, ...],
     In = list[Any] | builtins.tuple[Any, ...],
-](Schema[Out, In]):
+    Encoded = In,
+](Schema[Out, In, Encoded]):
     items: builtins.tuple[Schema[Any, Any], ...]
     _rest: Schema[Any, Any] | None = field(default=None, repr=False)
 
@@ -990,12 +993,14 @@ class TupleSchema[
     ) -> TupleSchema[
         builtins.tuple[Any, ...],
         list[Any] | builtins.tuple[Any, ...],
+        builtins.tuple[Any, ...],
     ]:
         if not isinstance(schema, Schema):
             raise TypeError("Tuple rest must be a schema")
         return TupleSchema[
             builtins.tuple[Any, ...],
             list[Any] | builtins.tuple[Any, ...],
+            builtins.tuple[Any, ...],
         ](
             NativeSchema(
                 "tuple",
@@ -1009,7 +1014,7 @@ class TupleSchema[
 
 
 @_dataclass(frozen=True)
-class UnionSchema[Out, In = Out](Schema[Out, In]):
+class UnionSchema[Out, In = Out, Encoded = In](Schema[Out, In, Encoded]):
     options: builtins.tuple[Schema[Any, Any], ...]
 
 
@@ -1153,26 +1158,26 @@ def typed_object[Shape](
 
 
 @overload
-def union[T, TI](first: Schema[T, TI], /) -> UnionSchema[T, TI]: ...
+def union[T, TI, TE](first: Schema[T, TI, TE], /) -> UnionSchema[T, TI, TE]: ...
 
 
 @overload
-def union[T, U, TI, UI](
-    first: Schema[T, TI], second: Schema[U, UI], /
-) -> UnionSchema[T | U, TI | UI]: ...
+def union[T, U, TI, UI, TE, UE](
+    first: Schema[T, TI, TE], second: Schema[U, UI, UE], /
+) -> UnionSchema[T | U, TI | UI, TE | UE]: ...
 
 
 @overload
-def union[T, U, V, TI, UI, VI](
-    first: Schema[T, TI], second: Schema[U, UI], third: Schema[V, VI], /
-) -> UnionSchema[T | U | V, TI | UI | VI]: ...
+def union[T, U, V, TI, UI, VI, TE, UE, VE](
+    first: Schema[T, TI, TE], second: Schema[U, UI, UE], third: Schema[V, VI, VE], /
+) -> UnionSchema[T | U | V, TI | UI | VI, TE | UE | VE]: ...
 
 
 @overload
-def union[T, U, V, W, TI, UI, VI, WI](
-    first: Schema[T, TI], second: Schema[U, UI],
-    third: Schema[V, VI], fourth: Schema[W, WI], /
-) -> UnionSchema[T | U | V | W, TI | UI | VI | WI]: ...
+def union[T, U, V, W, TI, UI, VI, WI, TE, UE, VE, WE](
+    first: Schema[T, TI, TE], second: Schema[U, UI, UE],
+    third: Schema[V, VI, VE], fourth: Schema[W, WI, WE], /
+) -> UnionSchema[T | U | V | W, TI | UI | VI | WI, TE | UE | VE | WE]: ...
 
 
 @overload
@@ -1244,13 +1249,15 @@ def discriminated_union(
 
 
 @overload
-def record[Out, In](value_schema: Schema[Out, In], /) -> RecordSchema[Out, In]: ...
+def record[Out, In, Encoded](
+    value_schema: Schema[Out, In, Encoded], /,
+) -> RecordSchema[Out, In, Encoded]: ...
 
 
 @overload
-def record[Key, Out, In](
-    key_schema: Schema[Key, Any], value_schema: Schema[Out, In], /
-) -> KeyedRecordSchema[Key, Out, In]: ...
+def record[Key, Out, In, KeyIn, KeyEncoded, Encoded](
+    key_schema: Schema[Key, KeyIn, KeyEncoded], value_schema: Schema[Out, In, Encoded], /
+) -> KeyedRecordSchema[Key, Out, In, KeyIn, KeyEncoded, Encoded]: ...
 
 
 def record(
@@ -1272,14 +1279,14 @@ def record(
     )
 
 
-def map[Key, Out, In](
-    key_schema: Schema[Key, Any],
-    value_schema: Schema[Out, In],
+def map[Key, Out, In, KeyIn, KeyEncoded, Encoded](
+    key_schema: Schema[Key, KeyIn, KeyEncoded],
+    value_schema: Schema[Out, In, Encoded],
     /,
-) -> MapSchema[Key, Out, In]:
+) -> MapSchema[Key, Out, In, KeyIn, KeyEncoded, Encoded]:
     if not isinstance(key_schema, Schema) or not isinstance(value_schema, Schema):
         raise TypeError("Map schemas must be Schema instances")
-    return MapSchema[Key, Out, In](
+    return MapSchema[Key, Out, In, KeyIn, KeyEncoded, Encoded](
         NativeSchema("record", (value_schema._node,), (key_schema._node,)),
         key_schema,
         value_schema,
@@ -1288,44 +1295,48 @@ def map[Key, Out, In](
 
 @overload
 def tuple() -> TupleSchema[
-    builtins.tuple[()], list[Any] | builtins.tuple[()],
+    builtins.tuple[()], list[Any] | builtins.tuple[()], builtins.tuple[()],
 ]: ...
 
 
 @overload
-def tuple[T1, I1](
-    first: Schema[T1, I1], /,
+def tuple[T1, I1, E1](
+    first: Schema[T1, I1, E1], /,
 ) -> TupleSchema[
     builtins.tuple[T1], list[I1] | builtins.tuple[I1],
+    builtins.tuple[E1],
 ]: ...
 
 
 @overload
-def tuple[T1, I1, T2, I2](
-    first: Schema[T1, I1], second: Schema[T2, I2], /,
+def tuple[T1, I1, E1, T2, I2, E2](
+    first: Schema[T1, I1, E1], second: Schema[T2, I2, E2], /,
 ) -> TupleSchema[
     builtins.tuple[T1, T2],
     list[I1 | I2] | builtins.tuple[I1, I2],
+    builtins.tuple[E1, E2],
 ]: ...
 
 
 @overload
-def tuple[T1, I1, T2, I2, T3, I3](
-    first: Schema[T1, I1], second: Schema[T2, I2],
-    third: Schema[T3, I3], /,
+def tuple[T1, I1, E1, T2, I2, E2, T3, I3, E3](
+    first: Schema[T1, I1, E1], second: Schema[T2, I2, E2],
+    third: Schema[T3, I3, E3], /,
 ) -> TupleSchema[
     builtins.tuple[T1, T2, T3],
     list[I1 | I2 | I3] | builtins.tuple[I1, I2, I3],
+    builtins.tuple[E1, E2, E3],
 ]: ...
 
 
 @overload
-def tuple[T1, I1, T2, I2, T3, I3, T4, I4](
-    first: Schema[T1, I1], second: Schema[T2, I2],
-    third: Schema[T3, I3], fourth: Schema[T4, I4], /,
+def tuple[T1, I1, E1, T2, I2, E2, T3, I3, E3, T4, I4, E4](
+    first: Schema[T1, I1, E1], second: Schema[T2, I2, E2],
+    third: Schema[T3, I3, E3], fourth: Schema[T4, I4, E4], /,
 ) -> TupleSchema[
     builtins.tuple[T1, T2, T3, T4],
     list[I1 | I2 | I3 | I4] | builtins.tuple[I1, I2, I3, I4],
+    builtins.tuple[E1, E2, E3, E4],
 ]: ...
 
 
@@ -1335,6 +1346,7 @@ def tuple(
 ) -> TupleSchema[
     builtins.tuple[Any, ...],
     list[Any] | builtins.tuple[Any, ...],
+    builtins.tuple[Any, ...],
 ]: ...
 
 
@@ -1343,29 +1355,35 @@ def tuple(
 ) -> TupleSchema[
     builtins.tuple[Any, ...],
     list[Any] | builtins.tuple[Any, ...],
+    builtins.tuple[Any, ...],
 ]:
     if not all(isinstance(item, Schema) for item in items):
         raise TypeError("Tuple items must be schemas")
     return TupleSchema[
         builtins.tuple[Any, ...],
         list[Any] | builtins.tuple[Any, ...],
+        builtins.tuple[Any, ...],
     ](
         NativeSchema("tuple", builtins.tuple(item._node for item in items), (None,)),
         items,
     )
 
 
-def lazy[Out, In](factory: Callable[[], Schema[Out, In]]) -> Schema[Out, In]:
+def lazy[Out, In, Encoded](
+    factory: Callable[[], Schema[Out, In, Encoded]],
+) -> Schema[Out, In, Encoded]:
     """Resolve a recursive schema at parse time; input must be acyclic.
 
     Each lazy node resolves its factory once per parse and reuses the result for
     that parse; a later parse invokes the factory again.
     """
     factory = _sync_callback(factory, "lazy factory")
-    return Schema[Out, In](NativeSchema("lazy", (), (factory,)))
+    return Schema[Out, In, Encoded](NativeSchema("lazy", (), (factory,)))
 
 
-def preprocess[Out, In](fn: Callable[[Any], Any], schema: Schema[Out, In]) -> Schema[Out, Any]:
+def preprocess[Out, In, Encoded](
+    fn: Callable[[Any], Any], schema: Schema[Out, In, Encoded],
+) -> Schema[Out, Any]:
     if not isinstance(schema, Schema):
         raise TypeError("Preprocess input must be a schema")
     fn = _sync_callback(fn, "preprocess callback")
@@ -1376,8 +1394,8 @@ def preprocess[Out, In](fn: Callable[[Any], Any], schema: Schema[Out, In]) -> Sc
     )
 
 
-def preprocess_async[Out, In](
-    fn: Callable[[Any], Awaitable[Any]], schema: Schema[Out, In],
+def preprocess_async[Out, In, Encoded](
+    fn: Callable[[Any], Awaitable[Any]], schema: Schema[Out, In, Encoded],
 ) -> Schema[Out, Any]:
     """Await input conversion before validating through ``schema``."""
     if not isinstance(schema, Schema):

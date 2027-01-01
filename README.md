@@ -569,7 +569,15 @@ credentials = z.object({
 ) if value["password"] != value["confirm"] else None)
 ```
 
-`Schema[Out, In]` tracks parsed output and accepted input types for primitives, homogeneous collections (including sets and maps), transforms, preprocessors, and wrappers. `In` defaults to `Out`, so `Schema[T]` remains valid when input and output types match. `default()` and `default_factory()` accept input-typed values; after a transform, pass the pre-transform type or apply the default before the transform.
+`Schema[Out, In, Encoded]` tracks parsed output, input and the result of
+`encode()` or `encode_async()`. `In` defaults to `Out` and `Encoded` defaults to
+`In`, so `Schema[T]` and `Schema[Out, In]` remain valid. For example,
+`z.set(z.integer())` parses to `set[int]` and encodes to `list[int]`.
+Maps and keyed records with an ISO date key codec encode date keys as strings.
+The type parameters describe successful results. One-way schemas still raise
+`TypeError` on encoding.
+
+`default()` and `default_factory()` accept input-typed values; after a transform, pass the pre-transform type or apply the default before the transform.
 
 Python type checkers cannot generally derive a new `TypedDict` from a dictionary of schema instances as TypeScript does with `z.infer`. Use `z.typed_object(TypedDictClass, shape)` when a statically typed dictionary result is needed; plain objects return `dict[str, Any]`. `z.tuple()` infers fixed-length tuple types for up to four items, while larger tuples and tuples with a rest schema return `tuple[Any, ...]`. Use `z.codecs.dataclass(Cls, fields=...)` or a transform to produce a statically typed dataclass result; `@z.dataclass` adds typed constructor arguments and attributes through `dataclass_transform`. Unions infer up to four alternatives; larger unions fall back to `Any`.
 
@@ -752,7 +760,7 @@ Covered by SemVer guarantees:
 
 - The `z` schema builders, schema methods, and `parse`/`safe_parse`/`validate`/`parse_json`/`safe_parse_json`/`validate_json`/`parse_async`/`safe_parse_async`/`validate_async`/`parse_json_async`/`safe_parse_json_async`/`encode`/`safe_encode`/`encode_async`/`safe_encode_async` behavior.
 - The public result and error classes: `ValidationError`, `Issue`, `Success`, `Failure`, and `MISSING`.
-- `Schema[Out, In]` typing and the `py.typed` marker.
+- `Schema[Out, In, Encoded]` typing with defaults for both trailing parameters and the `py.typed` marker.
 - JSON Schema export behavior for the supported subset.
 
 Not covered:

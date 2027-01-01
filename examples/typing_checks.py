@@ -71,6 +71,18 @@ assert_type(z.boolean().parse(True), bool)
 assert_type(z.string().array().parse(["x"]), list[str])
 assert_type(z.set(z.integer()).parse({1}), set[int])
 assert_type(z.map(z.string(), z.integer()).parse({"x": 1}), dict[str, int])
+values = z.set(z.integer())
+assert_type(values.encode({1}), list[int])
+assert_type(values.safe_encode({1}), Success[list[int]] | Failure)
+assert_type(values.array().encode([{1}]), list[list[int]])
+assert_type(values.nullable().encode({1}), list[int] | None)
+assert_type(z.tuple(values, z.string()).encode(({1}, "x")), tuple[list[int], str])
+assert_type(z.union(values, z.string()).encode({1}), list[int] | str)
+dates = {Date(2026, 1, 1): 1}
+date_map = z.map(z.codecs.iso_date(), z.integer())
+assert_type(date_map.parse({"2026-01-01": 1}), dict[Date, int])
+assert_type(date_map.encode(dates), dict[str, int])
+assert_type(z.record(z.codecs.iso_date(), z.integer()).encode(dates), dict[str, int])
 typed_user = z.typed_object(TypedUser, {
     "name": z.string(),
     "age": z.integer(),
@@ -121,6 +133,9 @@ async def _async_typing_checks() -> None:
     async def no_issues(value: int) -> None:
         return None
 
+    assert_type(await values.encode_async({1}), list[int])
+    assert_type(await values.safe_encode_async({1}), Success[list[int]] | Failure)
+    assert_type(await date_map.encode_async(dates), dict[str, int])
     checked = z.integer().refine_async(positive)
     assert_type(await checked.parse_async(1), int)
     assert_type(await checked.safe_parse_async(1), Success[int] | Failure)
