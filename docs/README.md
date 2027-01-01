@@ -19,6 +19,7 @@ straight to the kind of help you need.
 | See a complete program for an API, settings, events, or async checks | [Examples](../examples/README.md) |
 | Give a parsed object a static type | [Typed objects example](../examples/typed_objects.py) |
 | Validate objects, arrays, tuples, records, or unions | [Validate structured data](how-to/validate-data.md) |
+| Accept untrusted requests and limit diagnostics | [Handle untrusted input](how-to/handle-untrusted-input.md) |
 | Return errors to an API client or a form | [Handle errors](how-to/handle-errors.md) |
 | Distinguish missing input, `None`, and defaults | [Handle missing values](how-to/handle-missing-values.md) |
 | Refine, transform, or preprocess values | [Transform and refine values](how-to/transform-and-refine.md) |

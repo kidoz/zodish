@@ -603,6 +603,9 @@ Inputs must be acyclic. The native evaluator raises `RecursionError` at 256 nest
 
 ## Limits and security notes
 
+See [Handle untrusted input](docs/how-to/handle-untrusted-input.md) for a bounded
+JSON endpoint and [SECURITY.md](SECURITY.md) for private reporting instructions.
+
 - `.regex()` evaluates author-supplied Python patterns with `re.search`. A pathological pattern can backtrack catastrophically on crafted input; never use untrusted patterns. The built-in format helpers use fixed patterns.
 - Enforce request-body size limits before JSON decoding.
 - Nested non-discriminated unions evaluate every failing branch, so worst-case cost grows exponentially with nesting. Use `z.discriminated_union()` when branches share a discriminator.
