@@ -79,6 +79,13 @@ def _require(names: set[str], required: set[str], artifact: Path) -> None:
         raise SystemExit(f"{artifact.name} is missing: {', '.join(missing)}")
 
 
+def _reject_build_outputs(names: set[str], artifact: Path) -> None:
+    for name in sorted(names):
+        entry = PurePosixPath(name)
+        if "__pycache__" in entry.parts or name.endswith((".pyc", ".pyo", ".whl", ".tar.gz")):
+            raise SystemExit(f"{artifact.name} contains a local build output: {name}")
+
+
 def _wheel_version(wheel: Path) -> str:
     parts = wheel.name.split("-")
     if len(parts) < 5:
@@ -105,6 +112,7 @@ def _verify_wheel_tag(wheel: Path) -> None:
 def verify_wheel(wheel: Path) -> str:
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
+    _reject_build_outputs(names, wheel)
     _require(names, WHEEL_REQUIRED, wheel)
     natives = {
         name
@@ -126,6 +134,7 @@ def verify_sdist(sdist: Path) -> str:
         if any(PurePosixPath(m.name).name == ".ai-standard-install.json" for m in members):
             raise SystemExit(f"{sdist.name} contains local .ai-standard-install.json metadata")
         names = {member.name for member in members if member.isfile()}
+        _reject_build_outputs(names, sdist)
         pyprojects = sorted(
             name
             for name in names

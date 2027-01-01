@@ -37,12 +37,25 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, r"missing: zodish/_async\.py"):
                 verify_wheel(wheel)
 
+    def test_wheel_verifier_rejects_cached_bytecode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wheel = Path(temp) / "zodish-1.0-cp314-abi3-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                for name in WHEEL_REQUIRED:
+                    archive.writestr(name, b"")
+                archive.writestr("zodish/_native.abi3.so", b"")
+                archive.writestr("zodish/__pycache__/_core.cpython-314.pyc", b"")
+            with self.assertRaisesRegex(SystemExit, "local build output"):
+                verify_wheel(wheel)
+
     def test_sdist_verifier_checks_sources_and_local_install_metadata(self):
         with tempfile.TemporaryDirectory() as temp:
             sdist = Path(temp) / "zodish-1.0.tar.gz"
             for change in (
                 None,
                 ".ai-standard-install.json",
+                "dist/old.whl",
+                "dist/old.tar.gz",
                 "src/zodish/_async.py",
                 "rust/schema/evaluate/dataclass.rs",
                 "rust/session/containers/dataclass.rs",
@@ -51,7 +64,7 @@ class ReleaseTests(unittest.TestCase):
                     files = dict.fromkeys(SDIST_REQUIRED, b"")
                     files["pyproject.toml"] = b'[project]\nversion = "1.0"\n'
                     files["Cargo.toml"] = b'[package]\nversion = "1.0"\n'
-                    if change == ".ai-standard-install.json":
+                    if change in (".ai-standard-install.json", "dist/old.whl", "dist/old.tar.gz"):
                         files[change] = b"{}"
                     elif change:
                         del files[change]
