@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.0.3] - 2027-01-01
+
+### Fixed
+
+- Convert and serialize native issue branch trees iteratively and traverse all
+  branches during GC collection. Deep union branch trees no longer cause native
+  stack overflows on small-stack threads, permanent `RecursionError` on
+  `.issues`/`str()`/`to_dict()`, or uncollected `params` reference cycles.
+  Conversion of cyclic user `Issue.branches` still raises `RecursionError`.
+- Run inherited model validators base-first before a subclass's own validator
+  instead of silently replacing them, and normalize empty `ValidationError`
+  rejections to a `custom` `Invalid value` issue in direct construction and
+  `acreate`. Reject Zodish internal attribute names as model field names.
+- Preserve synchronous dataclass and compound codec behavior with lazy inputs.
+  Async parsing still awaits callbacks resolved by lazy fields. Standalone
+  irreversible `.encode()` raises the built-in `TypeError`.
+- Guard container shapes in reverse-encoding model graphs so `codecs.union` and
+  dataclass `safe_encode` fall through or return `Failure` instead of raising
+  callback `TypeError`/`KeyError` on wrong-shaped branch values.
+- Substitute earlier type parameters inside composite generic defaults (such as
+  `T | None` or `list[T]`) at runtime in `Schema[...]` subscriptions.
+
+### Security
+
+- Enforce canonical and unique input aliases on native `object` node construction.
+- Harden `verify_dist.py` with path/member safety, `RECORD` hash and coverage
+  checks, `METADATA`/`WHEEL` checks, non-empty native checks, unique tag triples,
+  a single sdist check, and optional `--expect-wheels` count enforcement.
+  Verify the release wheel matrix, smoke-test the Linux x86_64 abi3 wheel and
+  sdist after provenance verification, and fail artifact uploads when empty.
+
 ## [1.0.2] - 2027-01-01
 
 ### Fixed
