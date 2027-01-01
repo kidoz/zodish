@@ -41,6 +41,7 @@ pub(crate) struct NativeSchema {
     pub(crate) children: Vec<Py<NativeSchema>>,
     pub(crate) args: Vec<Py<PyAny>>,
     pub(crate) unknown_keys: UnknownKeys,
+    single_input_names: bool,
     json_fast: bool,
     // Conservative capability bit: lazy subtrees are treated as async until
     // their factory resolves. Argument schema edges (object catchall, record
@@ -60,50 +61,34 @@ impl NativeSchema {
     ) -> PyResult<Self> {
         let kind = Kind::from_name(kind, children.len(), args.len())?;
         let mut unknown_keys = UnknownKeys::Strip;
+        let mut single_input_names = true;
         if matches!(kind, Kind::Object) {
             let keys = args[0].bind(py).cast::<PyTuple>()?;
             let input_keys = args[3].bind(py).cast::<PyTuple>()?;
             let input_aliases = args[4].bind(py).cast::<PyTuple>()?;
-            let aliases_valid = input_aliases.iter().all(|names| {
-                names.cast::<PyTuple>().is_ok_and(|names| {
-                    !names.is_empty() && names.iter().all(|name| name.is_instance_of::<PyString>())
-                })
-            });
             let policy: String = args[1].bind(py).extract()?;
             let catchall = args[2].bind(py);
-            let aliases_canonical =
-                input_aliases
-                    .iter()
-                    .zip(input_keys.iter())
-                    .all(|(names, input_key)| {
-                        names
-                            .cast::<PyTuple>()
-                            .ok()
-                            .and_then(|names| names.iter().next())
-                            .is_some_and(|first| first.eq(&input_key).unwrap_or(false))
-                    });
-            let seen_aliases = pyo3::types::PySet::empty(py)?;
-            let mut unique_aliases = true;
-            if aliases_canonical {
-                for names in input_aliases.iter() {
-                    let Ok(names) = names.cast::<PyTuple>() else {
-                        unique_aliases = false;
-                        break;
-                    };
-                    for name in names.iter() {
-                        if seen_aliases.contains(&name)? {
-                            unique_aliases = false;
-                        }
-                        seen_aliases.add(&name)?;
+            let invalid_shape = || PyValueError::new_err("Invalid native object shape");
+            let seen = pyo3::types::PySet::empty(py)?;
+            let mut count = 0;
+            for (names, input_key) in input_aliases.iter().zip(input_keys.iter()) {
+                let names = names.cast::<PyTuple>().map_err(|_| invalid_shape())?;
+                if names.is_empty() || !names.get_item(0)?.eq(&input_key)? {
+                    return Err(invalid_shape());
+                }
+                single_input_names &= names.len() == 1;
+                for name in names.iter() {
+                    if !name.is_instance_of::<PyString>() {
+                        return Err(invalid_shape());
                     }
+                    seen.add(&name)?;
+                    count += 1;
                 }
             }
             if keys.len() != children.len()
                 || input_keys.len() != children.len()
                 || input_aliases.len() != children.len()
-                || !aliases_valid
-                || !aliases_canonical
-                || !unique_aliases
+                || seen.len() != count
                 || keys.iter().any(|key| !key.is_instance_of::<PyString>())
                 || input_keys
                     .iter()
@@ -325,6 +310,7 @@ impl NativeSchema {
             children,
             args,
             unknown_keys,
+            single_input_names,
             json_fast,
             has_async,
             error_template,

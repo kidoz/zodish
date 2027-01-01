@@ -211,14 +211,32 @@ impl NativeSchema {
             let mut inline_values: [Option<Bound<'_, PyAny>>; INLINE_VALUES] =
                 std::array::from_fn(|_| None);
             let mut heap_values = Vec::with_capacity(keys.len().saturating_sub(INLINE_VALUES));
-            let mut duplicates: Vec<Option<Py<PyAny>>> = (0..keys.len()).map(|_| None).collect();
+            // The constructor validates all aliases once. Most schemas
+            // have one name per field and need no duplicate tracking.
+            let mut duplicates = None;
             let mut present = 0;
-            for (index, aliases) in input_aliases.iter().enumerate() {
-                let aliases = aliases.cast::<PyTuple>().map_err(PyErr::from)?;
-                let field = crate::schema::read_field(dict, aliases)?;
-                present += field.present;
-                duplicates[index] = field.duplicates;
-                let value = field.value;
+            let names = if self.single_input_names {
+                input_keys
+            } else {
+                input_aliases
+            };
+            for (index, name) in names.iter().enumerate() {
+                let value = if self.single_input_names {
+                    let value = dict.get_item(&name)?;
+                    present += usize::from(value.is_some());
+                    value
+                } else {
+                    let aliases = name.cast::<PyTuple>().map_err(PyErr::from)?;
+                    let field = crate::schema::read_field(dict, aliases)?;
+                    present += field.present;
+                    if let Some(keys_found) = field.duplicates {
+                        let entries = duplicates.get_or_insert_with(|| {
+                            (0..keys.len()).map(|_| None).collect::<Vec<_>>()
+                        });
+                        entries[index] = Some(keys_found);
+                    }
+                    field.value
+                };
                 if index < INLINE_VALUES {
                     inline_values[index] = value;
                 } else {
@@ -240,7 +258,7 @@ impl NativeSchema {
                 let is_present = value.is_some();
                 let raw = value.unwrap_or_else(|| ctx.missing.clone());
                 let child = self.children[index].try_borrow(py).map_err(PyErr::from)?;
-                if let Some(keys) = &duplicates[index] {
+                if let Some(keys) = duplicates.as_ref().and_then(|items| items[index].as_ref()) {
                     path.push(PathPart::Value(child.object_path_key(key, input_key)));
                     issues.push(Issue::duplicate_key(py, path, keys.bind(py))?);
                     path.pop();
