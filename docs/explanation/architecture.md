@@ -145,6 +145,18 @@ schema. `_encoding.py` compiles a reverse graph for schema methods, compound
 codecs and dataclass fields. The reverse graph reads model keys and writes
 canonical wire names. The native evaluator runs the graph in either direction.
 
+An explicit codec owns its compiled encoder. Both encode methods reuse it.
+Standalone schema methods compile a reversible graph from the schema. Plain
+components normally need a single pass. If a parent callback must inspect
+a decoded container, the model phase checks its shape and runs refinements
+on Python keys. The wire phase skips those refinements, invokes the child
+codecs and writes canonical keys. Both phases use `ObjectLayout.for_encoding`.
+
+The object constructor records whether every field has just one accepted
+name. In that case the synchronous evaluator reads the input keys directly
+into the same snapshot used for fields with alternatives. Duplicate tracking
+is allocated only if multiple names are supplied for one field.
+
 `_dataclass_codec.py` builds the field schemas for both dataclass variants.
 Both use the native `dataclass_encode` node. Validated dataclasses use
 `dataclass_decode` for defaults, guards, InitVar routing and `__post_init__`.

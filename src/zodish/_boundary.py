@@ -33,10 +33,12 @@ class ObjectLayout(NamedTuple):
     input_keys: tuple[str, ...]
     input_aliases: tuple[tuple[str, ...], ...]
 
-    def reversed(self, catchall: NativeSchema | None) -> ObjectLayout:
-        """Read model keys and write only the canonical wire names."""
+    def for_encoding(
+        self, catchall: NativeSchema | None, *, model: bool,
+    ) -> ObjectLayout:
+        """Read model keys. Preserve them for callbacks or write canonical wire names."""
         return ObjectLayout(
-            keys=self.input_keys,
+            keys=self.keys if model else self.input_keys,
             policy=self.policy,
             catchall=catchall,
             input_keys=self.keys,

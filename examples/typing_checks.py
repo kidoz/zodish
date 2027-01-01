@@ -202,6 +202,12 @@ async def _async_typing_checks() -> None:
         z.AsyncCodecSchema[int | Missing, str | Missing],
     )
     assert_type(z.codecs.array(async_codec), z.CodecSchema[list[int], list[str]])
+    pair = z.codecs.tuple(async_codec, z.codecs.iso_date())
+    assert_type(await pair.parse_async(("1", "2027-01-01")), tuple[int, Date])
+    assert_type(await pair.encode_async((1, Date(2027, 1, 1))), tuple[str, str])
+    assert_type(await values.array().encode_async([{1}]), list[list[int]])
+    assert_type(await date_map.safe_encode_async(dates), Success[dict[str, int]] | Failure)
+    assert_type(await z.string().safe_parse_json_async('"A"', max_bytes=3), Success[str] | Failure)
 
 
 assert_type(z.string().array().unwrap(), Schema[str, str])
@@ -325,11 +331,11 @@ assert_type(
 assert_type(iso_datetime.nonoptional(), z.CodecSchema[DateTime, str])
 assert_type(
     z.codecs.union(iso_datetime, z.string()),
-    z.CodecSchema[Any, Any],
+    z.CodecSchema[DateTime | str, str],
 )
 assert_type(
     z.codecs.tuple(iso_datetime, z.string()),
-    z.CodecSchema[Any, Any],
+    z.CodecSchema[tuple[DateTime, str], tuple[str, str]],
 )
 
 assert_type(z.codecs.iso_date(), z.CodecSchema[Date, str])
@@ -726,3 +732,27 @@ if TYPE_CHECKING:
             ),
             dict[str, Any],
         )
+
+class NestedDefaults[T, U = T | None, V = list[U]](Schema[T, U, V]):
+    pass
+
+
+@dataclass
+class DueDate:
+    due: Annotated[Date, z.codecs.iso_date()]
+
+
+due_codec = z.codecs.dataclass(DueDate)
+assert_type(due_codec.parse_json('{"due":"2027-01-01"}', max_bytes=64), DueDate)
+assert_type(due_codec.encode(DueDate(Date(2027, 1, 1))), dict[str, Any])
+assert_type(z.codecs.union(z.integer(), z.string()).encode(1), int | str)
+assert_type(
+    z.codecs.tuple(z.integer(), z.string(), z.boolean(), z.codecs.iso_date()).parse(
+        (1, "two", True, "2027-01-01"),
+    ),
+    tuple[int, str, bool, Date],
+)
+
+
+def check_composite_default(schema: NestedDefaults[int]) -> None:
+    assert_type(schema.encode(1), list[int | None])

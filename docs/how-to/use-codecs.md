@@ -78,6 +78,38 @@ syntax error is possible. Invalid JSON reports `invalid_format` with a
 months are rejected because `timedelta` cannot represent them exactly. Encoding
 uses a canonical form such as `PT15M` or `P1DT2H3M4.5S`.
 
+## Migrate a JSON field name
+
+Suppose existing clients send `date` and new clients send `shipDate`. Keep
+one Python attribute and accept either spelling during the transition.
+
+```python
+from dataclasses import dataclass
+from datetime import date
+from typing import Annotated
+from zodish import z
+
+
+@dataclass(frozen=True)
+class Shipment:
+    ship_date: Annotated[date, z.codecs.iso_date().wire_names(("shipDate", "date"))]
+
+
+shipment = z.codecs.dataclass(Shipment)
+order = shipment.parse_json(b'{"date":"2027-01-02"}', max_bytes=256)
+assert order.ship_date == date(2027, 1, 2)
+assert shipment.encode(order) == {"shipDate": "2027-01-02"}
+```
+
+Put the new name first. When all clients have migrated, replace
+`.wire_names(("shipDate", "date"))` with `.wire("shipDate")`. A request that
+contains both keys produces a `duplicate_key` issue. The explicit `date`
+annotation tells the type checker what the dataclass stores. The encoded
+mapping is typed as `dict[str, Any]`. Define a `TypedDict` when downstream
+code needs an exact dictionary type. Run the
+[complete example](../../examples/codec_migration.py) to check both spellings
+and the duplicate case.
+
 ## Map objects to dataclasses
 
 Plain schema components in a compound codec validate once per direction.

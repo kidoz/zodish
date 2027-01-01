@@ -218,6 +218,21 @@ receive that object; existing callback signatures are unchanged. Context is
 per-call and isolated across concurrent async sessions. Encoding does not
 accept context in this API version.
 
+## JSON input limits
+
+`parse_json`, `safe_parse_json`, `validate_json`, `parse_json_async` and
+`safe_parse_json_async` accept `max_bytes: int | None = None` as a keyword
+on schemas, codecs and validated models. This option was added in 1.1.0.
+Omitting it keeps the original behavior. A negative limit raises `ValueError`.
+Booleans and non-integers other than `None` raise `TypeError`, including
+through the safe methods.
+
+The inclusive limit counts all input bytes or the UTF-8 size of a string.
+Oversized input fails before syntax checking, with a root `too_big` issue
+whose parameters include `origin="json"`, `inclusive=True` and the configured
+`maximum`. Error maps still apply. The limit does not affect ordinary
+`parse()` or JSON text nested inside decoded values.
+
 ## Evaluation modes
 
 Synchronous parsing is the default: `parse`, `safe_parse`, `validate`,
@@ -507,6 +522,13 @@ Container and composition schemas retain their children:
 | `.options` | Union options (tuple) or discriminated-union options (mapping) |
 
 ## Static typing
+
+`z.codecs.tuple()` and `z.codecs.union()` infer up to four component types
+when the accepted input and encoded types agree for each component. For
+example, `z.codecs.tuple(z.codecs.iso_date(), z.integer())` decodes to
+`tuple[date, int]` and encodes to `tuple[str, int]`. Larger or heterogeneous
+wire representations can fall back to `Any`. Use a typed boundary function
+when the input and encoded forms differ, such as a set encoded as a list.
 
 `Schema[Out, In, Encoded]` tracks parsed output, input and the result of
 `encode()` or `encode_async()`. `In` defaults to `Out` and `Encoded` defaults to

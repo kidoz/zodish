@@ -97,6 +97,41 @@ def _async_callback[F: Callable[..., Any]](fn: F, role: str) -> F:
     return fn
 
 
+def _bounded_json(
+    data: str | bytes | bytearray, limit: int,
+) -> str | bytes:
+    """Bound work before decoding. Snapshot mutable input only after it fits."""
+    if type(limit) is not int:
+        raise TypeError("max_bytes must be an integer or None")
+    if limit < 0:
+        raise ValueError("max_bytes must be non-negative")
+    if isinstance(data, str):
+        size = str.__len__(data)
+        if size <= limit:
+            if str.isascii(data) or size <= limit // 4:
+                return data
+            # Count non-ASCII text in chunks without copying the entire body.
+            used = 0
+            for offset in range(0, size, 4096):
+                chunk = str.__getitem__(data, slice(offset, offset + 4096))
+                used += len(chunk.encode("utf-8", "surrogatepass"))
+                if used > limit:
+                    break
+            else:
+                return data
+    elif isinstance(data, bytes):
+        if bytes.__len__(data) <= limit:
+            return data
+    else:
+        with memoryview(data) as view:
+            if view.nbytes <= limit:
+                return view.tobytes()
+    raise ValidationError([Issue(
+        "too_big", f"JSON input exceeds {limit} bytes",
+        params={"maximum": limit, "inclusive": True, "origin": "json"},
+    )])
+
+
 def _json_issue(error: ValueError, message: str) -> Issue:
     # Integer conversion limits raise ValueError without a source offset.
     params: dict[str, Any] = {"format": "json"}
@@ -203,6 +238,8 @@ def _substitute_type_params(tp: Any, mapping: Mapping[Any, Any]) -> Any:
 
 def _has_async_callback(node: NativeSchema) -> bool:
     """Whether a graph has async callback leaves, ignoring lazy routing hints."""
+    if not node.has_async:
+        return False
     stack = [node]
     seen: set[int] = set()
     while stack:
@@ -385,7 +422,7 @@ class Schema[Out, In = Out, Encoded = In]:
         return (await self.safe_parse_async(value, context=context)).success
 
     def _json_input(
-        self, data: str | builtins.bytes | bytearray,
+        self, data: str | builtins.bytes | bytearray, max_bytes: int | None = None,
     ) -> builtins.tuple[bool, Any]:
         """Return ``(native_fast, value)`` for validated JSON input.
 
@@ -395,6 +432,8 @@ class Schema[Out, In = Out, Encoded = In]:
         """
         if not isinstance(data, (str, builtins.bytes, bytearray)):
             raise TypeError("JSON input must be str, bytes, or bytearray")
+        if max_bytes is not None:
+            data = _bounded_json(data, max_bytes)
         fast, value = self._node.parse_json(data)
         if fast:
             return True, value
@@ -410,11 +449,12 @@ class Schema[Out, In = Out, Encoded = In]:
         *,
         error: ErrorMap | None = None,
         context: Any = None,
+        max_bytes: int | None = None,
     ) -> Out:
         """Parse JSON text and validate the decoded value."""
         _check_error_map(error)
         try:
-            fast, value = self._json_input(data)
+            fast, value = self._json_input(data, max_bytes)
         except ValidationError as failure:
             failure._set_error_mapper(error)
             raise
@@ -429,11 +469,12 @@ class Schema[Out, In = Out, Encoded = In]:
         *,
         error: ErrorMap | None = None,
         context: Any = None,
+        max_bytes: int | None = None,
     ) -> Out:
         """Parse JSON text and await the normal asynchronous evaluator."""
         _check_error_map(error)
         try:
-            fast, value = self._json_input(data)
+            fast, value = self._json_input(data, max_bytes)
         except ValidationError as failure:
             failure._set_error_mapper(error)
             raise
@@ -448,10 +489,13 @@ class Schema[Out, In = Out, Encoded = In]:
         *,
         error: ErrorMap | None = None,
         context: Any = None,
+        max_bytes: int | None = None,
     ) -> Success[Out] | Failure:
         """Catch validation errors from asynchronous JSON parsing only."""
         try:
-            return Success(await self.parse_json_async(data, error=error, context=context))
+            return Success(await self.parse_json_async(
+                data, error=error, context=context, max_bytes=max_bytes,
+            ))
         except ValidationError as failure:
             return Failure(failure)
 
@@ -461,18 +505,30 @@ class Schema[Out, In = Out, Encoded = In]:
         *,
         error: ErrorMap | None = None,
         context: Any = None,
+        max_bytes: int | None = None,
     ) -> Success[Out] | Failure:
         """Catch validation errors from JSON parsing only."""
         try:
-            return Success(self.parse_json(data, error=error, context=context))
+            return Success(self.parse_json(
+                data, error=error, context=context, max_bytes=max_bytes,
+            ))
         except ValidationError as failure:
             return Failure(failure)
 
     def validate_json(
-        self, data: str | builtins.bytes | bytearray, *, context: Any = None,
+        self, data: str | builtins.bytes | bytearray, *,
+        context: Any = None, max_bytes: int | None = None,
     ) -> bool:
         """Return whether JSON text parses and validates."""
-        return self.safe_parse_json(data, context=context).success
+        return self.safe_parse_json(data, context=context, max_bytes=max_bytes).success
+
+    def _encoder(self) -> NativeSchema:
+        from ._encoding import _NoEncoder, encode_node_for
+
+        try:
+            return encode_node_for(self)
+        except _NoEncoder:
+            raise TypeError("Schema has no reversible encoder") from None
 
     def encode(self, value: Out) -> Encoded:
         """Encode a decoded value when the schema is reversible.
@@ -481,12 +537,7 @@ class Schema[Out, In = Out, Encoded = In]:
         preprocessors, and lazy schemas have no reverse path and raise
         ``TypeError``.
         """
-        from ._encoding import _NoEncoder, encode_node_for
-
-        try:
-            node = encode_node_for(self)
-        except _NoEncoder:
-            raise TypeError("Schema has no reversible encoder") from None
+        node = self._encoder()
         return cast(Encoded, node.parse(value, MISSING, Issue, ValidationError))
 
     def safe_encode(self, value: Out) -> Success[Encoded] | Failure:
@@ -498,12 +549,7 @@ class Schema[Out, In = Out, Encoded = In]:
 
     async def encode_async(self, value: Out) -> Encoded:
         """Encode through the reverse graph, awaiting async callbacks."""
-        from ._encoding import _NoEncoder, encode_node_for
-
-        try:
-            node = encode_node_for(self)
-        except _NoEncoder:
-            raise TypeError("Schema has no reversible encoder") from None
+        node = self._encoder()
         session = AsyncSession(node, value, MISSING, Issue, ValidationError)
         return cast(Encoded, await drive(session))
 

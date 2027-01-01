@@ -6,6 +6,7 @@ Zodish is installed:
 
 ```bash
 python examples/api_boundary.py
+python examples/codec_migration.py
 python examples/string_inputs.py
 python examples/domain_events.py
 python examples/account.py

@@ -14,7 +14,7 @@ import json as _json
 import pathlib as _pathlib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, cast, overload
 
 from ._core import (
     MISSING,
@@ -74,6 +74,10 @@ class CodecSchema[Out, In = Out](Schema[Out, In, In]):
     _output_schema: Schema[Out, Any] = field(
         repr=False, kw_only=True, compare=False,
     )
+
+    def _encoder(self) -> NativeSchema:
+        # Codec construction already compiled and validated the reverse graph.
+        return self._encode_node
 
     @property
     def input_schema(self) -> Schema[In, Any]:
@@ -558,12 +562,88 @@ class _Codecs:
         return cast(CodecSchema[list[Out], list[In]], result)
 
     @staticmethod
+    @overload
+    def union[A, IA](
+        first: Schema[A, IA],
+        /,
+    ) -> CodecSchema[A, IA]: ...
+
+    @staticmethod
+    @overload
+    def union[A, B, IA, IB](
+        first: Schema[A, IA],
+        second: Schema[B, IB],
+        /,
+    ) -> CodecSchema[A | B, IA | IB]: ...
+
+    @staticmethod
+    @overload
+    def union[A, B, C, IA, IB, IC](
+        first: Schema[A, IA],
+        second: Schema[B, IB],
+        third: Schema[C, IC],
+        /,
+    ) -> CodecSchema[A | B | C, IA | IB | IC]: ...
+
+    @staticmethod
+    @overload
+    def union[A, B, C, D, IA, IB, IC, ID](
+        first: Schema[A, IA],
+        second: Schema[B, IB],
+        third: Schema[C, IC],
+        fourth: Schema[D, ID],
+        /,
+    ) -> CodecSchema[A | B | C | D, IA | IB | IC | ID]: ...
+
+    @staticmethod
+    @overload
+    def union(*options: Schema[Any, Any]) -> CodecSchema[Any, Any]: ...
+
+    @staticmethod
     def union(
         *options: Schema[Any, Any],
     ) -> CodecSchema[Any, Any]:
         if not all(isinstance(item, Schema) for item in options):
             raise TypeError("union expects schemas")
         return _union_codec(options)
+
+    @staticmethod
+    @overload
+    def tuple[A, IA](
+        first: Schema[A, IA],
+        /,
+    ) -> CodecSchema[builtins.tuple[A], builtins.tuple[IA]]: ...
+
+    @staticmethod
+    @overload
+    def tuple[A, B, IA, IB](
+        first: Schema[A, IA],
+        second: Schema[B, IB],
+        /,
+    ) -> CodecSchema[builtins.tuple[A, B], builtins.tuple[IA, IB]]: ...
+
+    @staticmethod
+    @overload
+    def tuple[A, B, C, IA, IB, IC](
+        first: Schema[A, IA],
+        second: Schema[B, IB],
+        third: Schema[C, IC],
+        /,
+    ) -> CodecSchema[builtins.tuple[A, B, C], builtins.tuple[IA, IB, IC]]: ...
+
+    @staticmethod
+    @overload
+    def tuple[A, B, C, D, IA, IB, IC, ID](
+        first: Schema[A, IA],
+        second: Schema[B, IB],
+        third: Schema[C, IC],
+        fourth: Schema[D, ID],
+        /,
+    ) -> CodecSchema[builtins.tuple[A, B, C, D], builtins.tuple[IA, IB, IC, ID]]: ...
+
+    @staticmethod
+    @overload
+    def tuple(*options: Schema[Any, Any]) -> CodecSchema[Any, Any]: ...
 
     @staticmethod
     def tuple(

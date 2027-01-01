@@ -346,6 +346,10 @@ Coercion is explicit and Python-specific:
 
 ## Codecs
 
+The [field migration example](examples/codec_migration.py) accepts two JSON
+spellings for a shipment date and writes the canonical name. Type checkers
+can infer tuple and union codec results for up to four compatible components.
+
 A codec validates and converts between an encoded and a decoded schema in both
 directions:
 
@@ -602,6 +606,12 @@ node.parse({"name": "root", "children": [{"name": "leaf"}]})
 Inputs must be acyclic. The native evaluator raises `RecursionError` at 256 nested schema-node evaluations, including wrappers, to bound Rust stack use. It also raises `RecursionError` when the remaining thread stack is too small, so a callback that re-enters `parse` on a small-stack thread fails cleanly instead of exhausting the native stack. A lazy node resolves its factory once per parse and reuses that schema for the rest of the parse; a later parse invokes the factory again. Python callbacks may additionally hit Python's recursion limit. Containers are shallow-snapshotted before traversal so callbacks can mutate the original list or dictionary without invalidating the iteration. Email validation checks basic syntax only; regexes use Python's `re.search` behavior. This core implements async composition, callback families, JSON parsing, async codecs, async dataclass codecs, and async encoding, but it does not implement async lazy factories, JSON Schema import, or all Zod formats. See [Async support](docs/explanation/async-support.md).
 
 ## Limits and security notes
+
+Use `schema.safe_parse_json(body, max_bytes=16_384)` to check a buffered
+request before decoding. The limit counts raw bytes or the UTF-8 size of
+text, including JSON syntax and whitespace. It is optional and inclusive.
+An oversized request produces a root `too_big` issue with `origin="json"`.
+The same keyword works on async JSON entry points and validated models.
 
 See [Handle untrusted input](docs/how-to/handle-untrusted-input.md) for a bounded
 JSON endpoint and [SECURITY.md](SECURITY.md) for private reporting instructions.

@@ -1475,10 +1475,13 @@ class ValidatedModel:
         *,
         error: ErrorMap | None = None,
         context: Any = None,
+        max_bytes: int | None = None,
     ) -> Self:
         return cast(
             Self,
-            _validated_model_codec(cls).parse_json(data, error=error, context=context),
+            _validated_model_codec(cls).parse_json(
+                data, error=error, context=context, max_bytes=max_bytes,
+            ),
         )
 
     @classmethod
@@ -1488,20 +1491,23 @@ class ValidatedModel:
         *,
         error: ErrorMap | None = None,
         context: Any = None,
+        max_bytes: int | None = None,
     ) -> Success[Self] | Failure:
         return cast(
             Success[Self] | Failure,
             _validated_model_codec(cls).safe_parse_json(
-                data, error=error, context=context,
+                data, error=error, context=context, max_bytes=max_bytes,
             ),
         )
 
     @classmethod
     def validate_json(
-        cls, data: str | builtins.bytes | bytearray, *, context: Any = None,
+        cls, data: str | builtins.bytes | bytearray, *,
+        context: Any = None, max_bytes: int | None = None,
     ) -> bool:
         return cast(
-            bool, _validated_model_codec(cls).validate_json(data, context=context),
+            bool,
+            _validated_model_codec(cls).validate_json(data, context=context, max_bytes=max_bytes),
         )
 
     @classmethod
@@ -1549,11 +1555,12 @@ class ValidatedModel:
         *,
         error: ErrorMap | None = None,
         context: Any = None,
+        max_bytes: int | None = None,
     ) -> Self:
         return cast(
             Self,
             await _validated_model_codec(cls).parse_json_async(
-                data, error=error, context=context,
+                data, error=error, context=context, max_bytes=max_bytes,
             ),
         )
 
@@ -1564,11 +1571,12 @@ class ValidatedModel:
         *,
         error: ErrorMap | None = None,
         context: Any = None,
+        max_bytes: int | None = None,
     ) -> Success[Self] | Failure:
         return cast(
             Success[Self] | Failure,
             await _validated_model_codec(cls).safe_parse_json_async(
-                data, error=error, context=context,
+                data, error=error, context=context, max_bytes=max_bytes,
             ),
         )
 

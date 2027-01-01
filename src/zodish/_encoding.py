@@ -1,4 +1,10 @@
-"""Compile reverse graphs for schema methods, compound codecs and dataclasses."""
+"""Compile reverse graphs for schema methods, compound codecs and dataclasses.
+
+Standalone encoding rejects one-way operations. Compound fields may also
+contain validators. Their normal path is one pass. A validator enclosing a
+conversion needs two phases: model validates on decoded keys and types,
+then wire performs codec callbacks and writes canonical keys.
+"""
 
 from __future__ import annotations
 
@@ -30,6 +36,8 @@ _SCALARS = frozenset({
     "exact_instance", "json", "native_enum", "literal", "enum", "instance",
 })
 _SCALAR_OPERATIONS = _CONSTRAINT_KINDS | {"trim", "lower", "upper"}
+_PRESENCE = frozenset({"optional", "nullable", "nonoptional", "required_output"})
+_DEFAULTS = frozenset({"default", "default_factory", "async_default_factory"})
 _VALIDATORS = frozenset({
     "refine", "super_refine", "context_refine", "context_super_refine",
     "async_refine", "async_super_refine", "async_context_refine",
@@ -103,9 +111,7 @@ def encode_node_for(
         return result
     if isinstance(schema, (ObjectSchema, TypedObjectSchema)):
         catchall = None if schema._catchall is None else child(schema._catchall)
-        layout = ObjectLayout(*node.args).reversed(catchall)
-        if phase == "model":
-            layout = layout._replace(keys=layout.input_keys)
+        layout = ObjectLayout(*node.args).for_encoding(catchall, model=phase == "model")
         return NativeSchema(
             "object", tuple(child(field) for field in schema.shape.values()), layout,
         )
@@ -129,13 +135,7 @@ def encode_node_for(
     if schema._inner is not None:
         if node.kind == "wire":
             return child(schema._inner)
-        if node.kind in ("optional", "nullable", "nonoptional", "required_output"):
-            return NativeSchema(node.kind, (child(schema._inner),), ())
-        # Dataclass fields and identity branches accept ordinary validators
-        # on both sides. Standalone encode still rejects these wrappers.
-        if phase != "standalone" and node.kind in {
-            "default", "default_factory", "async_default_factory",
-        }:
+        if node.kind in _PRESENCE or (phase != "standalone" and node.kind in _DEFAULTS):
             return NativeSchema(node.kind, (child(schema._inner),), node.args)
         if phase != "standalone" and node.kind in _VALIDATORS:
             if phase == "wire":
@@ -182,28 +182,20 @@ def _codec_model_guard(node: NativeSchema) -> NativeSchema:
         if cached is not None:
             return cached
         kind = target.kind
-        if kind in _VALIDATORS or kind in (
-            "wire", "default", "default_factory", "async_default_factory",
-        ):
+        if kind in _VALIDATORS or kind in _DEFAULTS or kind == "wire":
             result = guard(target.children[0])
-        elif kind in ("optional", "nullable", "nonoptional", "required_output"):
+        elif kind in _PRESENCE:
             result = NativeSchema(kind, (guard(target.children[0]),), ())
         elif kind == "object":
             layout = ObjectLayout(*target.args)
             catchall = (
                 None if layout.catchall is None else guard(layout.catchall)
             )
-            guard_layout = ObjectLayout(
-                layout.keys,
-                layout.policy,
-                catchall,
-                layout.keys,
-                tuple((key,) for key in layout.keys),
-            )
+            guard_layout = layout.for_encoding(catchall, model=True)
             result = NativeSchema(
                 "object",
                 tuple(guard(child) for child in target.children),
-                tuple(guard_layout),
+                guard_layout,
             )
         elif kind in ("array", "set"):
             result = NativeSchema(kind, (guard(target.children[0]),), ())

@@ -20,13 +20,19 @@ profile = z.object({"name": z.string().trim().min(1).max(80)}).strict()
 
 
 def read_profile(body: bytes) -> tuple[int, dict]:
-    if len(body) > 16 * 1024:
-        return 413, {"error": "body_too_large"}
-    result = profile.safe_parse_json(body)
+    result = profile.safe_parse_json(body, max_bytes=16 * 1024)
     if isinstance(result, Failure):
+        first = result.error.issues[0]
+        if first.code == "too_big" and first.params.get("origin") == "json":
+            return 413, {"error": "body_too_large"}
         return 400, {"error": "invalid_profile"}
     return 200, result.data
 ```
+
+The limit applies before JSON decoding and schema callbacks. For bytes and
+bytearrays it counts the raw buffer, including any byte order mark. For text
+it counts the UTF-8 representation. It cannot bound the number of validation
+issues or the memory needed for the decoded object.
 
 Use the parsed result for subsequent decisions. Enforce authentication and
 authorization separately. See the [OWASP REST guidance](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html)
