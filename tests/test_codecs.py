@@ -25,6 +25,107 @@ class _RecursiveNode:
 
 
 class CodecTests(unittest.TestCase):
+    def test_plain_branches_use_one_pass_and_reverse_wire_names(self):
+        calls = []
+
+        def accept(value):
+            calls.append(value)
+            return True
+
+        for optional in (False, True):
+            name = z.string().refine(accept)
+            field = name.optional() if optional else name
+            person = z.object({"first_name": field.wire_names(("firstName", "first"))})
+            for schema, wrap in (
+                (z.codecs.tuple(person), lambda value: (value,)),
+                (z.codecs.union(person, z.integer()), lambda value: value),
+            ):
+                with self.subTest(optional=optional, kind=schema._node.kind):
+                    calls.clear()
+                    value = schema.parse(wrap({"first": "Ada"}))
+                    self.assertEqual(value, wrap({"first_name": "Ada"}))
+                    self.assertEqual(calls, ["Ada"])
+                    self.assertEqual(schema.encode(value), wrap({"firstName": "Ada"}))
+                    self.assertEqual(calls, ["Ada", "Ada"])
+
+    def test_object_refinement_precedes_wire_conversion(self):
+        calls = []
+
+        def accept(name):
+            calls.append(name)
+            return True
+
+        person = z.object({
+            "name": z.string().refine(accept).wire("fullName"),
+            "born": z.codecs.iso_date(),
+            "numbers": z.set(z.integer()),
+            "count": z.codec(z.string(), z.integer().refine(accept), decode=int, encode=str),
+        }).refine(
+            lambda v: v["name"] == "Ada" and v["born"].year == 1815 and v["numbers"] == {1},
+        )
+        schema = z.codecs.tuple(person)
+        raw = ({"fullName": "Ada", "born": "1815-12-10", "numbers": {1}, "count": "1"},)
+        model = schema.parse(raw)
+        self.assertEqual(schema.encode(model), ({**raw[0], "numbers": [1]},))
+        self.assertEqual(calls, ["Ada", 1, "Ada", 1])
+        self.assertIsInstance(schema.safe_encode(({},)), Failure)
+        self.assertIsInstance(schema.safe_encode(({**model[0], "name": "Bob"},)), Failure)
+
+    def test_dataclass_nested_aliases_and_collection_encoders(self):
+        for decorator in (dataclasses.dataclass, z.dataclass):
+            for optional in (False, True):
+                with self.subTest(decorator=decorator, optional=optional):
+                    name = z.string().optional() if optional else z.string()
+                    person = z.object({
+                        "first_name": name.wire("firstName"),
+                        "born": z.codecs.iso_date(),
+                    })
+
+                    @decorator
+                    class Customer:
+                        profile: dict
+
+                    codec = z.codecs.dataclass(Customer, fields={"profile": person.wire("user")})
+                    raw = {"user": {"firstName": "Ada", "born": "1815-12-10"}}
+                    value = codec.parse(raw)
+                    self.assertEqual(value.profile, {
+                        "first_name": "Ada", "born": dt.date(1815, 12, 10),
+                    })
+                    self.assertEqual(codec.encode(value), raw)
+                    if optional:
+                        del raw["user"]["firstName"]
+                        self.assertEqual(codec.encode(codec.parse(raw)), raw)
+
+    def test_dataclass_relative_issues_survive_nesting(self):
+        @dataclasses.dataclass
+        class Entry:
+            day: Annotated[dt.date, z.codecs.iso_date().wire("when")]
+
+        codec = z.codecs.dataclass(Entry)
+        rows = z.object({"rows": z.array(codec)})
+        result = rows.safe_parse({"rows": [{"when": "bad"}, {"when": "bad"}, {}]})
+        self.assertIsInstance(result, Failure)
+        self.assertEqual(
+            [issue.path for issue in result.error.issues],
+            [("rows", index, "when") for index in range(3)],
+        )
+        invalid = rows.safe_encode({"rows": [Entry("bad")]})
+        self.assertEqual(invalid.error.issues[0].path, ("rows", 0, "day"))
+        nested = z.codecs.array(codec).safe_parse([{"when": "bad"}])
+        self.assertEqual(nested.error.issues[0].path, (0, "when"))
+
+    def test_constrained_coercions_stay_one_way(self):
+        for schema, value in (
+            (z.coerce.integer().min(1), 2),
+            (z.coerce.number().positive().max(3).nullable(), 2),
+            (z.coerce.string().trim().min(1), "x"),
+            (z.object({"values": z.coerce.integer().positive().array()}), {"values": [1]}),
+        ):
+            with self.subTest(schema=schema), self.assertRaisesRegex(TypeError, "reversible"):
+                schema.safe_encode(value)
+        self.assertEqual(z.integer().min(1).encode(2), 2)
+        self.assertEqual(z.coerce.integer().min(1).parse("2"), 2)
+
     def test_codec_decoding_and_encoding(self):
         integer_text = z.codec(
             z.string().regex(r"^\d+$"),

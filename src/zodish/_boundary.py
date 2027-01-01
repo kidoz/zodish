@@ -8,7 +8,7 @@ concrete classes drift from it.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Protocol, Self
+from typing import Any, Literal, NamedTuple, Protocol, Self
 
 from ._core import Schema
 from ._errors import Issue, Path, ValidationError
@@ -22,6 +22,26 @@ type RawIssue = tuple[
     tuple[tuple[RawIssue, ...], ...],
     Mapping[str, Any],
 ]
+
+
+class ObjectLayout(NamedTuple):
+    """Object arguments in the order expected by the native constructor."""
+
+    keys: tuple[str, ...]
+    policy: Literal["strip", "strict", "passthrough", "catchall"]
+    catchall: NativeSchema | None
+    input_keys: tuple[str, ...]
+    input_aliases: tuple[tuple[str, ...], ...]
+
+    def reversed(self, catchall: NativeSchema | None) -> ObjectLayout:
+        """Read model keys and write only the canonical wire names."""
+        return ObjectLayout(
+            keys=self.input_keys,
+            policy=self.policy,
+            catchall=catchall,
+            input_keys=self.keys,
+            input_aliases=tuple((key,) for key in self.keys),
+        )
 
 
 class SchemaNode(Protocol):

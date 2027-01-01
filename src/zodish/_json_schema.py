@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import Any
 
+from ._boundary import ObjectLayout
 from ._codecs import (
     AsyncCodecSchema,
     CodecSchema,
@@ -739,6 +740,7 @@ def _export_object(
     unrepresentable: UnrepresentablePolicy,
     relax_strip: bool,
 ) -> JSONSchema:
+    layout = ObjectLayout(*node.args)
     if isinstance(schema, (ObjectSchema, TypedObjectSchema)):
         shape = schema.shape
         policy = schema.unknown_keys
@@ -746,13 +748,13 @@ def _export_object(
     else:
         shape = {
             key: Schema[Any, Any](child)
-            for key, child in zip(node.args[0], node.children, strict=True)
+            for key, child in zip(layout.keys, node.children, strict=True)
         }
-        policy = node.args[1]
+        policy = layout.policy
         catchall = (
-            None if node.args[2] is None else Schema[Any, Any](node.args[2])
+            None if layout.catchall is None else Schema[Any, Any](layout.catchall)
         )
-    if io == "input" and any(len(names) > 1 for names in node.args[4]):
+    if io == "input" and any(len(names) > 1 for names in layout.input_aliases):
         return _unsupported(
             path, "multiple input aliases are not representable", unrepresentable,
         )

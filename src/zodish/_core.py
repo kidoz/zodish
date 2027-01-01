@@ -437,11 +437,9 @@ class Schema[Out, In = Out, Encoded = In]:
         preprocessors, and lazy schemas have no reverse path and raise
         ``TypeError``.
         """
-        from ._codecs import _encode_node_for
+        from ._encoding import encode_node_for
 
-        node = _encode_node_for(self)
-        if node is None:
-            raise TypeError("Schema has no reversible encoder")
+        node = encode_node_for(self)
         return cast(Encoded, node.parse(value, MISSING, Issue, ValidationError))
 
     def safe_encode(self, value: Out) -> Success[Encoded] | Failure:
@@ -453,11 +451,9 @@ class Schema[Out, In = Out, Encoded = In]:
 
     async def encode_async(self, value: Out) -> Encoded:
         """Encode through the reverse graph, awaiting async callbacks."""
-        from ._codecs import _encode_node_for
+        from ._encoding import encode_node_for
 
-        node = _encode_node_for(self)
-        if node is None:
-            raise TypeError("Schema has no reversible encoder")
+        node = encode_node_for(self)
         session = AsyncSession(node, value, MISSING, Issue, ValidationError)
         return cast(Encoded, await drive(session))
 

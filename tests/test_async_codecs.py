@@ -11,6 +11,88 @@ from zodish import MISSING, Failure, Issue, ValidationError, z
 
 
 class AsyncCodecTests(unittest.IsolatedAsyncioTestCase):
+    async def test_refine_async_sees_model_keys_when_encoding(self):
+        calls = []
+
+        async def accept(person):
+            calls.append(person["name"])
+            return True
+
+        person = z.object({"name": z.string().wire("fullName")}).refine_async(accept)
+        schema = z.codecs.tuple(person)
+        raw = ({"fullName": "Ada"},)
+        self.assertEqual(await schema.encode_async(await schema.parse_async(raw)), raw)
+        self.assertEqual(calls, ["Ada", "Ada"])
+
+    async def test_annotated_object_field_round_trip(self):
+        profile_schema = z.object({"first_name": z.string().optional().wire("firstName")})
+        raw = {"profile": {"firstName": "Ada"}}
+        for decorator in (dataclass, z.dataclass):
+            with self.subTest(decorator=decorator):
+                @decorator
+                class Customer:
+                    profile: Annotated[dict, profile_schema]
+
+                codec = z.codecs.dataclass(Customer)
+                value = codec.parse(raw)
+                self.assertEqual(value.profile, {"first_name": "Ada"})
+                self.assertEqual(codec.encode(value), raw)
+                self.assertEqual(await codec.encode_async(await codec.parse_async(raw)), raw)
+
+    async def test_nested_alias_encoding_and_codec_paths(self):
+        calls = []
+
+        async def convert(value):
+            await asyncio.sleep(0)
+            calls.append(value)
+            return value
+
+        inner = z.codec_async(z.string(), z.string(), decode=convert, encode=convert)
+        profile = z.object({"first_name": inner.optional().wire("firstName")})
+        raw = {"firstName": "Ada"}
+        decoded = {"first_name": "Ada"}
+        schema = z.codecs.tuple(profile)
+        self.assertEqual(await schema.parse_async([raw]), (decoded,))
+        self.assertEqual(await schema.encode_async((decoded,)), (raw,))
+        self.assertEqual(calls, ["Ada", "Ada"])
+
+        for decorator in (dataclass, z.dataclass):
+            with self.subTest(decorator=decorator):
+                @decorator
+                class Customer:
+                    profile: dict
+
+                codec = z.codecs.dataclass(Customer, fields={"profile": profile})
+                value = await codec.parse_async({"profile": raw})
+                self.assertEqual(value.profile, decoded)
+                self.assertEqual(await codec.encode_async(value), {"profile": raw})
+
+        with self.assertRaisesRegex(TypeError, "reversible"):
+            await z.coerce.integer().min(1).encode_async(2)
+
+    async def test_plain_dataclass_union_issues_after_suspension(self):
+        async def reject(value):
+            await asyncio.sleep(0)
+            raise ValidationError([Issue("custom", "bad", ("detail",))])
+
+        codec = z.codec_async(z.string(), z.string(), decode=reject, encode=reject)
+
+        @dataclass
+        class Row:
+            field: Annotated[str, z.codecs.union(codec, z.integer()).wire("wireField")]
+
+        schema = z.array(z.codecs.dataclass(Row))
+        for result, key in (
+            (await schema.safe_parse_async([{"wireField": "x"}] * 2), "wireField"),
+            (await schema.safe_encode_async([Row("x")] * 2), "field"),
+        ):
+            self.assertIsInstance(result, Failure)
+            self.assertEqual(len(result.error.issues), 2)
+            for index, issue in enumerate(result.error.issues):
+                self.assertEqual(issue.path, (index, key))
+                self.assertEqual(issue.branches[0][0].path, (index, key, "detail"))
+                self.assertEqual(issue.branches[1][0].path, (index, key))
+
     async def test_async_codec_decode_and_encode(self):
         decode_calls = []
         encode_calls = []

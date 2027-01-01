@@ -22,6 +22,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, Literal, Self, cast, overload
 
+from ._boundary import ObjectLayout
 from ._core import (
     _UNSET,
     JSONSchema,
@@ -1090,12 +1091,12 @@ def _object_schema(
 
     node = NativeSchema(
         "object", builtins.tuple(child._node for child in frozen.values()),
-        (
-            builtins.tuple(frozen),
-            policy,
-            catchall._node if catchall is not None else None,
-            input_keys,
-            input_aliases,
+        ObjectLayout(
+            keys=builtins.tuple(frozen),
+            policy=policy,
+            catchall=catchall._node if catchall is not None else None,
+            input_keys=input_keys,
+            input_aliases=input_aliases,
         ),
     )
     return ObjectSchema(node, frozen, policy, catchall)
@@ -1855,4 +1856,3 @@ codec = _codecs.codec
 codec_async = _codecs.codec_async
 codecs = _codecs._Codecs()
 validate_call = _validate_call.validate_call
-_encode_node_for = _codecs._encode_node_for

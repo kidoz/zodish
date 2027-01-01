@@ -131,27 +131,32 @@ native boundary, not implementation details:
   the canonical input key followed by any accepted alternatives.
 
 `zodish/_boundary.py` gives mypy protocols for the Python attributes and a
-type alias for raw issues. The Rust object constructor checks the five
+type alias for raw issues. Its `ObjectLayout` names the five arguments shared
+by the object builder, reverse compiler, dataclass codecs and JSON Schema
+exporter. The Rust object constructor checks the five
 positional arguments, including the field and alias tuple shapes, at runtime.
 
 ## Bidirectional codecs
 
 A codec wraps an encoded schema, a decoded schema, and two Python callbacks.
 Decoding parses the encoded schema, calls `decode`, and parses the decoded
-schema. Encoding uses a mirrored reversible node tree: codec nodes use their
-`encode` callback, containers traverse their children in reverse, and one-way
-operations make the tree unavailable. Both directions remain inside the native
-evaluator; only the codec callbacks cross into Python. Validated dataclass
-codecs go further: dedicated `dataclass_decode` and `dataclass_encode` nodes
-evaluate the whole instance natively — fields, defaults, guards, InitVar
-routing, and `__post_init__` — in both the synchronous evaluator and async
-sessions, while plain dataclass codecs keep the closure orchestration.
+schema. `_encoding.py` compiles a reverse graph for schema methods, compound
+codecs and dataclass fields. The reverse graph reads model keys and writes
+canonical wire names. The native evaluator runs the graph in either direction.
+
+`_dataclass_codec.py` builds the field schemas for both dataclass variants.
+Both use the native `dataclass_encode` node. Validated dataclasses use
+`dataclass_decode` for defaults, guards, InitVar routing and `__post_init__`.
+Plain dataclasses validate ordinary fields before calling the field codecs
+and the Python constructor.
 
 Because encoding is derived from the schema structure, it is available for
 primitives, constraints, codecs, optional/nullable wrappers, and structural
 containers. Transforms, refinements, coercions, defaults, catches, pipes,
 preprocessors, and lazy schemas have no reverse operation, so `.encode()` raises
-`TypeError` when they occur in the tree.
+`TypeError` when they occur in a standalone schema tree. Plain validator
+components of compound codecs and dataclass fields can also run refinements
+during encoding.
 
 ## Immutable schemas and ordered operations
 

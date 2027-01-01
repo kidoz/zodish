@@ -80,6 +80,11 @@ uses a canonical form such as `PT15M` or `P1DT2H3M4.5S`.
 
 ## Map objects to dataclasses
 
+Plain schema components in a compound codec validate once per direction.
+Encoding reads the model keys of nested objects and writes their canonical
+wire names, even when a field is optional. For a one-way transformation,
+provide a codec with an explicit reverse conversion.
+
 Use `z.codecs.dataclass()` when an encoded dictionary should become a dataclass
 instance and back:
 
