@@ -35,7 +35,10 @@ just dist-check   # build and verify contents
 consistency and hashes, non-empty native extension, sdist contents and member
 safety, and version agreement. `scripts/verify_dist.py dist --expect-wheels N`
 also enforces an exact wheel count, unique tag triples, one sdist, and no stray
-files in the distribution directory.
+files in the distribution directory. Use `--expect-version 1.1.0` to check
+the release version independently of the files. Release CI supplies the tag
+version. Wheels must declare `Requires-Python: >=3.14` and no runtime Python
+dependencies. Source archives must contain unique members.
 
 ## Verify in a clean environment
 
@@ -55,7 +58,7 @@ published, or when the workflow is dispatched manually.
 
 1. Sync the `pyproject.toml` and `Cargo.toml` versions and update `CHANGELOG.md`.
 2. Create and publish a GitHub release whose tag matches the version, for
-   example `v1.0.3`.
+   example `v1.1.0`.
 3. The workflow verifies the manifest versions and release tag, builds the
    sdist, builds abi3 wheels for glibc and musllinux Linux (x86_64 and aarch64),
    macOS (x86_64 and arm64), and Windows x64, and builds and smoke-tests the
@@ -76,7 +79,7 @@ PyPI must have a trusted publisher configured for this repository:
 
 The publish job uses `id-token: write` and no API token. A manual dispatch
 also publishes. Only retry a failed release from its existing tag, for example
-`gh workflow run publish.yml --ref v1.0.3 -f tag=v1.0.3`. The workflow checks
+`gh workflow run publish.yml --ref v1.1.0 -f tag=v1.1.0`. The workflow checks
 that the [dispatch ref](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 and the tag resolve to the same commit. PyPI may reject files already uploaded.
 

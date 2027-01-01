@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to publish (for example v1.0.3)"
+        description: "Existing release tag to publish (for example v1.1.0)"
         required: true
         type: string
 
@@ -269,7 +269,9 @@ jobs:
       - name: Install pinned build backend for sdist smoke test
         run: python -m pip install 'maturin==1.16.0'
       - name: Verify distribution artifacts
-        run: python scripts/verify_dist.py dist --expect-wheels 17
+        shell: bash
+        run: |
+          python scripts/verify_dist.py dist --expect-wheels 17 --expect-version "${RELEASE_TAG#v}"
       - name: Verify release wheel matrix
         shell: bash
         run: |

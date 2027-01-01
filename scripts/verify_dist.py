@@ -73,6 +73,9 @@ SDIST_REQUIRED = {
     "tests/test_async_codecs.py",
     "tests/test_codecs.py",
     "tests/test_json_schema.py",
+    "tests/test_properties.py",
+    "tests/test_json_limits.py",
+    "examples/codec_migration.py",
     "tests/test_validated_dataclasses.py",
     "tests/test_release.py",
     "scripts/verify_dist.py",
@@ -125,7 +128,7 @@ def _sha256_digest(data: bytes) -> str:
 
 def _wheel_version(wheel: Path) -> str:
     parts = wheel.name.split("-")
-    if len(parts) < 5:
+    if len(parts) < 5 or parts[0] != "zodish":
         raise SystemExit(f"invalid wheel filename: {wheel.name}")
     return parts[1]
 
@@ -208,7 +211,13 @@ def verify_wheel(wheel: Path) -> str:
                 raise SystemExit(f"{wheel.name} contains an unexpected entry: {name}")
 
         version = _wheel_version(wheel)
+        if dist_info != f"zodish-{version}.dist-info":
+            raise SystemExit(f"{wheel.name} has an inconsistent dist-info directory")
         metadata = BytesParser().parsebytes(archive.read(metadata_name))
+        if metadata.get_all("Requires-Python") != [">=3.14"]:
+            raise SystemExit(f"{wheel.name} must declare Requires-Python >=3.14")
+        if "Requires-Dist" in metadata:
+            raise SystemExit(f"{wheel.name} has unexpected Python runtime dependencies")
         meta_name = metadata["Name"] or ""
         normalized_name = meta_name.replace("_", "-").replace(".", "-").lower()
         if normalized_name != "zodish":
@@ -270,6 +279,8 @@ def verify_wheel(wheel: Path) -> str:
 def verify_sdist(sdist: Path) -> str:
     with tarfile.open(sdist, "r:gz") as archive:
         members = archive.getmembers()
+        if len({member.name for member in members}) != len(members):
+            raise SystemExit(f"{sdist.name} contains duplicate members")
         if any(PurePosixPath(m.name).name == ".ai-standard-install.json" for m in members):
             raise SystemExit(f"{sdist.name} contains local .ai-standard-install.json metadata")
         for member in members:
@@ -324,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dist", nargs="?", default="dist", type=Path)
     parser.add_argument("--expect-wheels", type=int, default=None)
+    parser.add_argument("--expect-version", help="expected package version, without v")
     args = parser.parse_args(argv)
     dist: Path = args.dist
     if not dist.is_dir():
@@ -349,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
             "artifact version mismatch: "
             f"wheels {sorted(wheel_versions)}, sdists {sorted(sdist_versions)}"
         )
+    if args.expect_version is not None and args.expect_version not in versions:
+        raise SystemExit(f"expected version {args.expect_version}, found {sorted(versions)}")
     print(
         f"artifacts ok: {len(wheels)} wheel(s), {len(sdists)} sdist(s), "
         f"version {versions.pop()}"

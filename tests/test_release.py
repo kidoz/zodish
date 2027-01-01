@@ -39,6 +39,7 @@ def _write_test_wheel(
     native_data: bytes = b"native-extension",
     wheel_tag: str | None = None,
     metadata_version: str | None = None,
+    requirements: str = "Requires-Python: >=3.14",
     bad_record_hash_for: str | None = None,
     omit_from_record: str | None = None,
     duplicate_entry: str | None = None,
@@ -52,6 +53,7 @@ def _write_test_wheel(
     dist_info = f"zodish-{version}.dist-info"
     files[f"{dist_info}/METADATA"] = (
         f"Metadata-Version: 2.1\nName: zodish\nVersion: {metadata_version or version}\n"
+        f"{requirements}\n"
     ).encode()
     files[f"{dist_info}/WHEEL"] = (
         f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}\n"
@@ -166,6 +168,11 @@ class ReleaseTests(unittest.TestCase):
                 ({"omit_from_record": "zodish/_core.py"}, "RECORD coverage mismatch"),
                 ({"extra": {"evil.pth": b"payload"}}, "unexpected entry: evil\\.pth"),
                 ({"metadata_version": "9.9"}, "METADATA Version"),
+                ({"requirements": "Requires-Python: >=3.15"}, "Requires-Python"),
+                (
+                    {"requirements": "Requires-Python: >=3.14\nRequires-Dist: example"},
+                    "runtime dependencies",
+                ),
                 ({"wheel_tag": "cp315-abi3-macosx_11_0_arm64"}, "WHEEL Tags do not include"),
                 ({"native_data": b""}, "empty native extension"),
                 ({"duplicate_entry": "zodish/_core.py"}, "duplicate entries"),
@@ -248,6 +255,10 @@ class ReleaseTests(unittest.TestCase):
     def test_sdist_verifier_rejects_unsafe_and_non_regular_members(self):
         with tempfile.TemporaryDirectory() as temp:
             sdist = Path(temp) / "zodish-1.0.tar.gz"
+            duplicate = tarfile.TarInfo("zodish-1.0/README.md")
+            _write_test_sdist(sdist, extra_members=(duplicate,))
+            with self.assertRaisesRegex(SystemExit, "duplicate members"):
+                verify_sdist(sdist)
             link = tarfile.TarInfo("zodish-1.0/linked")
             link.type = tarfile.SYMTYPE
             link.linkname = "pyproject.toml"
@@ -270,7 +281,10 @@ class ReleaseTests(unittest.TestCase):
             _write_test_wheel(wheel)
             _write_test_sdist(sdist)
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(main([str(dist), "--expect-wheels", "1"]), 0)
+                args = [str(dist), "--expect-wheels", "1", "--expect-version"]
+                self.assertEqual(main([*args, "1.0"]), 0)
+                with self.assertRaisesRegex(SystemExit, "expected version"):
+                    main([*args, "1.1"])
             with self.assertRaisesRegex(SystemExit, "expected 2 wheels"):
                 main([str(dist), "--expect-wheels", "2"])
 
@@ -329,6 +343,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('--source-digest "$VERIFIED_COMMIT"', verify)
         self.assertIn("--deny-self-hosted-runners", verify)
         self.assertIn("python scripts/verify_dist.py dist --expect-wheels 17", verify)
+        self.assertIn('--expect-version "${RELEASE_TAG#v}"', verify)
         self.assertIn("Verify release wheel matrix", verify)
         self.assertIn("Smoke-test the Linux x86_64 abi3 wheel and sdist", verify)
         self.assertLess(verify.index("gh attestation verify"), verify.index("upload-artifact@"))
