@@ -715,6 +715,157 @@ print("all cases ok")
         )
         self.assertIn("all cases ok", result.stdout)
 
+    def test_issue_branches_preserve_occurrences_and_detect_cycles(self):
+        leaf = Issue("custom", "leaf")
+        root = Issue("union", "root", branches=((leaf,), (leaf,)))
+        branches = root.to_dict()["branches"]
+        branches[0][0]["message"] = "changed"
+        self.assertEqual(branches[1][0]["message"], "leaf")
+        error = ValidationError([root])
+        messages = iter(["root", "first", "second"])
+        error._set_error_mapper(lambda _: next(messages))
+        self.assertEqual([b[0].message for b in error.issues[0].branches], ["first", "second"])
+        object.__setattr__(leaf, "branches", ((leaf,),))
+        with self.assertRaises(RecursionError):
+            leaf.to_dict()
+
+    def test_issue_conversion_and_materialization_small_thread_stack(self):
+        script = """
+import threading
+from zodish import Failure, Issue, z
+
+try:
+    threading.stack_size(256 * 1024)
+except (ValueError, RuntimeError):
+    print("skip: stack size unsupported")
+    raise SystemExit(0)
+
+def from_python_chain():
+    chain = Issue("custom", "leaf")
+    for _ in range(200):
+        chain = Issue("custom", "x", (), ((chain,),))
+    result = z.string().super_refine(lambda _: chain).safe_parse("value")
+    assert isinstance(result, Failure)
+    assert len(result.error.issues) == 1
+    assert result.error.to_dict()["issues"][0]["branches"]
+    assert str(result.error)
+
+# Build a nested native union failure bundle on the main thread, then convert
+# and serialize it on a small-stack worker thread.
+from zodish._native import NativeSchema
+from zodish._core import Schema
+inner = Issue("custom", "leaf")
+for _ in range(200):
+    inner = Issue("custom", "x", (), ((inner,),))
+node = NativeSchema("super_refine", (NativeSchema("string", (), ()),), (lambda _: inner,))
+for _ in range(50):
+    node = NativeSchema("union", (node,), ())
+failure = Schema(node).safe_parse("value")
+
+def to_raw_on_small_stack():
+    assert isinstance(failure, Failure)
+    issues = failure.error.issues
+    assert len(issues) == 1
+    assert failure.error.to_dict()["issues"]
+    assert str(failure.error)
+
+errors = []
+def run(fn):
+    try:
+        fn()
+    except BaseException as exc:
+        errors.append(exc)
+
+t1 = threading.Thread(target=run, args=(from_python_chain,))
+t1.start()
+t1.join()
+t2 = threading.Thread(target=run, args=(to_raw_on_small_stack,))
+t2.start()
+t2.join()
+assert not errors, errors
+print("all issue stack cases ok")
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if "skip:" in result.stdout:
+            self.skipTest(result.stdout.strip())
+        self.assertEqual(
+            result.returncode, 0,
+            msg=f"child process failed\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )
+        self.assertIn("all issue stack cases ok", result.stdout)
+
+    def test_deep_native_issue_branches_serialize_and_collect(self):
+        from zodish._core import Schema
+
+        class Marker:
+            pass
+
+        def make_schema(leaf_params):
+            holder = [Issue("custom", "leaf", (), (), leaf_params)]
+            for _ in range(240):
+                cur = holder[0]
+                holder[0] = Issue("custom", "x", (), ((cur,),))
+            node = _native.NativeSchema(
+                "super_refine",
+                (_native.NativeSchema("integer", (), ()),),
+                (lambda _, h=holder: h[0],),
+            )
+            for _ in range(200):
+                node = _native.NativeSchema("union", (node,), ())
+            return Schema(node), holder
+
+        # Deep tree (> 400 branch levels, schema depth < 256): serialization,
+        # dict conversion, and error mapping all succeed without RecursionError.
+        schema, holder = make_schema({})
+        error = schema.safe_parse(5, error=lambda issue: "mapped " + issue.message).error
+        self.assertEqual(error.issues[0].message, "mapped No union branch matched")
+        self.assertIn("branches", error.to_dict()["issues"][0])
+        holder.clear()
+        del schema, holder
+
+        # Unmaterialized native bundle cycle with params at branch depth > 256:
+        # GC must still trace params through visit_issue and break the cycle.
+        target = Marker()
+        ref = weakref.ref(target)
+        param_box_obj = type("Box", (), {"value": target})()
+        schema, holder = make_schema({"box": param_box_obj})
+        bundle_error = schema.safe_parse(5).error
+        param_box_obj.back = bundle_error
+        del target, param_box_obj, bundle_error, schema
+        holder.clear()
+        del holder
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_native_object_alias_invariants_enforced(self):
+        integer = _native.NativeSchema("integer", (), ())
+        good = _native.NativeSchema(
+            "object",
+            (integer,),
+            (("name",), "strict", None, ("userName",), (("userName", "name"),)),
+        )
+        self.assertEqual(
+            good.parse({"userName": 1}, MISSING, Issue, ValidationError),
+            {"name": 1},
+        )
+        invalid_args = [
+            (("name",), "strict", None, ("other",), (("userName",),)),
+            (
+                ("a", "b"), "strict", None, ("x", "y"),
+                (("x", "shared"), ("y", "shared")),
+            ),
+            (("x", "x"), "strict", None, ("x", "x"), (("x",), ("x",))),
+        ]
+        for args in invalid_args:
+            children = (integer, integer) if len(args[0]) == 2 else (integer,)
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                _native.NativeSchema("object", children, args)
+
     def test_intersection_merge_depth_is_bounded(self):
         schema = z.intersection(z.unknown(), z.unknown())
         nested = {}

@@ -71,10 +71,39 @@ impl NativeSchema {
             });
             let policy: String = args[1].bind(py).extract()?;
             let catchall = args[2].bind(py);
+            let aliases_canonical =
+                input_aliases
+                    .iter()
+                    .zip(input_keys.iter())
+                    .all(|(names, input_key)| {
+                        names
+                            .cast::<PyTuple>()
+                            .ok()
+                            .and_then(|names| names.iter().next())
+                            .is_some_and(|first| first.eq(&input_key).unwrap_or(false))
+                    });
+            let seen_aliases = pyo3::types::PySet::empty(py)?;
+            let mut unique_aliases = true;
+            if aliases_canonical {
+                for names in input_aliases.iter() {
+                    let Ok(names) = names.cast::<PyTuple>() else {
+                        unique_aliases = false;
+                        break;
+                    };
+                    for name in names.iter() {
+                        if seen_aliases.contains(&name)? {
+                            unique_aliases = false;
+                        }
+                        seen_aliases.add(&name)?;
+                    }
+                }
+            }
             if keys.len() != children.len()
                 || input_keys.len() != children.len()
                 || input_aliases.len() != children.len()
                 || !aliases_valid
+                || !aliases_canonical
+                || !unique_aliases
                 || keys.iter().any(|key| !key.is_instance_of::<PyString>())
                 || input_keys
                     .iter()
@@ -372,6 +401,8 @@ impl NativeSchema {
         self.kind = Kind::Cleared;
         self.children.clear();
         self.args.clear();
+        self.json_fast = false;
+        self.has_async = false;
         self.error_template = None;
     }
 }

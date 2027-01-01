@@ -55,15 +55,41 @@ class Issue:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        result: dict[str, Any] = dict(self.params)
-        result.update({
-            "code": self.code, "message": self.message, "path": list(self.path),
-        })
-        if self.branches:
-            result["branches"] = [
-                [issue.to_dict() for issue in branch] for branch in self.branches
-            ]
-        return result
+        results: list[dict[str, Any]] = []
+        for node in reversed(_issue_order(self)):
+            result: dict[str, Any] = dict(node.params)
+            result.update({
+                "code": node.code, "message": node.message, "path": list(node.path),
+            })
+            if node.branches:
+                result["branches"] = [
+                    [results.pop() for _ in branch] for branch in node.branches
+                ]
+            results.append(result)
+        return results[0]
+
+
+def _issue_order(root: Issue) -> list[Issue]:
+    """Visit each occurrence in preorder, allowing repeated siblings but no cycles."""
+    if not root.branches:
+        return [root]
+    order: list[Issue] = []
+    active: set[int] = set()
+    stack = [(root, False)]
+    while stack:
+        node, leaving = stack.pop()
+        if leaving:
+            active.remove(id(node))
+            continue
+        order.append(node)
+        if node.branches:
+            if id(node) in active:
+                raise RecursionError("Cyclic issue branches")
+            active.add(id(node))
+            stack.append((node, True))
+            for branch in reversed(node.branches):
+                stack.extend((item, False) for item in reversed(branch))
+    return order
 
 
 class UnrepresentableError(ValueError):
@@ -74,27 +100,35 @@ class UnrepresentableError(ValueError):
         super().__init__(f"{location}: {reason}")
 
 
-def _issue_from_raw(raw: builtins.tuple[Any, ...]) -> Issue:
-    code, message, path, raw_branches, params = raw
-    issue = builtins.object.__new__(Issue)
-    branches = (
-        builtins.tuple(
-            builtins.tuple(_issue_from_raw(item) for item in branch)
-            for branch in raw_branches
-        )
-        if raw_branches
-        else ()
-    )
+def _issue_from_raw(
+    raw: tuple[Any, ...], branches: tuple[tuple[Issue, ...], ...] | None = None,
+) -> Issue:
+    # Most failures are leaves. Do not allocate traversal state for them.
+    if raw[3] and branches is None:
+        return _issue_tree_from_raw(raw)
+    code, message, path, _, params = raw
     if not isinstance(params, MappingProxyType):
         params = MappingProxyType(params)
+    issue = builtins.object.__new__(Issue)
     issue.__dict__.update(
-        code=code,
-        message=message,
-        path=path,
-        branches=branches,
-        params=params,
+        code=code, message=message, path=path, branches=branches or (), params=params,
     )
     return issue
+
+
+def _issue_tree_from_raw(raw: tuple[Any, ...]) -> Issue:
+    order: list[builtins.tuple[Any, ...]] = []
+    stack = [raw]
+    while stack:
+        item = stack.pop()
+        order.append(item)
+        for branch in reversed(item[3]):
+            stack.extend(reversed(branch))
+    results: list[Issue] = []
+    for item in reversed(order):
+        branches = tuple(tuple(results.pop() for _ in branch) for branch in item[3])
+        results.append(_issue_from_raw(item, branches))
+    return results[0]
 
 
 type ErrorMap = Callable[[Issue], str]
@@ -106,14 +140,18 @@ def _check_error_map(error: ErrorMap | None) -> None:
 
 
 def _map_issue(issue: Issue, mapper: ErrorMap) -> Issue:
-    message = mapper(issue)
-    if not isinstance(message, str):
-        raise TypeError("Error mapper must return a string")
-    branches = builtins.tuple(
-        builtins.tuple(_map_issue(branch, mapper) for branch in items)
-        for items in issue.branches
-    )
-    return replace(issue, message=message, branches=branches)
+    order = _issue_order(issue)
+    messages: list[str] = []
+    for node in order:
+        message = mapper(node)
+        if not isinstance(message, str):
+            raise TypeError("Error mapper must return a string")
+        messages.append(message)
+    results: list[Issue] = []
+    for node in reversed(order):
+        branches = tuple(tuple(results.pop() for _ in branch) for branch in node.branches)
+        results.append(replace(node, message=messages.pop(), branches=branches))
+    return results[0]
 
 
 _VALIDATION_ERROR_MESSAGE = "Validation failed"
@@ -290,15 +328,11 @@ def _invalid_format(
 
 
 def _prefix_issue(issue: Issue, prefix: str | int) -> Issue:
-    branches = builtins.tuple(
-        builtins.tuple(_prefix_issue(branch, prefix) for branch in items)
-        for items in issue.branches
-    )
-    return replace(
-        issue,
-        path=(prefix, *issue.path),
-        branches=branches,
-    )
+    results: list[Issue] = []
+    for node in reversed(_issue_order(issue)):
+        branches = tuple(tuple(results.pop() for _ in branch) for branch in node.branches)
+        results.append(replace(node, path=(prefix, *node.path), branches=branches))
+    return results[0]
 
 
 # Keep the public module path stable after the private-module split.

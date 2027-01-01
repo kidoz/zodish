@@ -165,77 +165,186 @@ impl Issue {
     }
 
     fn to_raw(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        self.to_raw_at(py, 0)
-    }
-
-    fn to_raw_at(&self, py: Python<'_>, depth: usize) -> PyResult<Py<PyAny>> {
-        if depth >= MAX_DEPTH {
-            return Err(issue_depth_error());
+        struct Frame<'a> {
+            issue: &'a Issue,
+            done_branches: Vec<Py<PyAny>>,
+            partial: Vec<Py<PyAny>>,
+            branch_idx: usize,
+            child_idx: usize,
         }
-        let path = PyTuple::new(
-            py,
-            self.path
-                .iter()
-                .map(|part| part.to_py(py))
-                .collect::<PyResult<Vec<_>>>()?,
-        )?;
-        let branches = self
-            .branches
-            .iter()
-            .map(|branch| {
-                let issues = branch
+
+        fn build_raw(
+            py: Python<'_>,
+            issue: &Issue,
+            branch_tuples: Vec<Py<PyAny>>,
+        ) -> PyResult<Py<PyAny>> {
+            let path = PyTuple::new(
+                py,
+                issue
+                    .path
                     .iter()
-                    .map(|i| i.to_raw_at(py, depth + 1))
-                    .collect::<PyResult<Vec<_>>>()?;
-                Ok(PyTuple::new(py, issues)?.into_any().unbind())
-            })
-            .collect::<PyResult<Vec<Py<PyAny>>>>()?;
-        Ok((
-            self.code.as_ref(),
-            self.message.as_ref(),
-            path,
-            PyTuple::new(py, branches)?,
-            self.params.bind(py),
-        )
-            .into_pyobject(py)?
-            .into_any()
-            .unbind())
+                    .map(|part| part.to_py(py))
+                    .collect::<PyResult<Vec<_>>>()?,
+            )?;
+            let branches = PyTuple::new(py, branch_tuples)?;
+            Ok((
+                issue.code.as_ref(),
+                issue.message.as_ref(),
+                path,
+                branches,
+                issue.params.bind(py),
+            )
+                .into_pyobject(py)?
+                .into_any()
+                .unbind())
+        }
+
+        if self.branches.is_empty() {
+            return build_raw(py, self, Vec::new());
+        }
+        // Owned by-value issue trees cannot contain pointer cycles, so an
+        // explicit heap stack serializes any depth without native recursion.
+        let mut stack = vec![Frame {
+            issue: self,
+            done_branches: Vec::new(),
+            partial: Vec::new(),
+            branch_idx: 0,
+            child_idx: 0,
+        }];
+        let mut completed: Option<Py<PyAny>> = None;
+        loop {
+            if let Some(raw) = completed.take() {
+                match stack.last_mut() {
+                    Some(parent) => {
+                        parent.partial.push(raw);
+                        parent.child_idx += 1;
+                    }
+                    None => return Ok(raw),
+                }
+            }
+            let top = stack.last_mut().expect("stack is non-empty");
+            while top.branch_idx < top.issue.branches.len()
+                && top.child_idx >= top.issue.branches[top.branch_idx].len()
+            {
+                let branch_items = std::mem::take(&mut top.partial);
+                top.done_branches
+                    .push(PyTuple::new(py, branch_items)?.into_any().unbind());
+                top.branch_idx += 1;
+                top.child_idx = 0;
+            }
+            if top.branch_idx == top.issue.branches.len() {
+                let finished = stack.pop().expect("stack is non-empty");
+                completed = Some(build_raw(py, finished.issue, finished.done_branches)?);
+            } else {
+                let child = &top.issue.branches[top.branch_idx][top.child_idx];
+                stack.push(Frame {
+                    issue: child,
+                    done_branches: Vec::new(),
+                    partial: Vec::new(),
+                    branch_idx: 0,
+                    child_idx: 0,
+                });
+            }
+        }
     }
 
     pub(crate) fn from_python(value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::from_python_at(value, 0)
-    }
-
-    fn from_python_at(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<Self> {
-        if depth >= MAX_DEPTH {
-            return Err(issue_depth_error());
+        struct Frame {
+            code: Arc<str>,
+            message: Arc<str>,
+            path: Path,
+            params: Py<PyAny>,
+            branches_items: Vec<Vec<Py<PyAny>>>,
+            done_branches: Vec<Vec<Issue>>,
+            partial_branch: Vec<Issue>,
+            branch_idx: usize,
+            child_idx: usize,
+            depth: usize,
         }
-        let path = value
-            .getattr("path")?
-            .try_iter()?
-            .map(|v| v.map(|part| PathPart::Value(part.unbind())))
-            .collect::<PyResult<Vec<_>>>()?;
-        let branches = value
-            .getattr("branches")?
-            .try_iter()?
-            .map(|branch| {
-                branch?
-                    .try_iter()?
-                    .map(|issue| Self::from_python_at(&issue?, depth + 1))
-                    .collect::<PyResult<Vec<_>>>()
+
+        fn read_frame(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<Frame> {
+            if depth >= MAX_DEPTH {
+                return Err(issue_depth_error());
+            }
+            let py = value.py();
+            let mut path = Vec::new();
+            for part in value.getattr("path")?.try_iter()? {
+                path.push(PathPart::Value(part?.unbind()));
+            }
+            let mut branches_items = Vec::new();
+            for branch in value.getattr("branches")?.try_iter()? {
+                let branch = branch?;
+                let mut items = Vec::new();
+                for item in branch.try_iter()? {
+                    items.push(item?.unbind());
+                }
+                branches_items.push(items);
+            }
+            let params = match value.getattr("params") {
+                Ok(params) => params.unbind(),
+                Err(error) if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) => {
+                    PyDict::new(py).into_any().unbind()
+                }
+                Err(error) => return Err(error),
+            };
+            Ok(Frame {
+                code: Arc::from(value.getattr("code")?.extract::<String>()?),
+                message: Arc::from(value.getattr("message")?.extract::<String>()?),
+                path,
+                params,
+                branches_items,
+                done_branches: Vec::new(),
+                partial_branch: Vec::new(),
+                branch_idx: 0,
+                child_idx: 0,
+                depth,
             })
-            .collect::<PyResult<Vec<_>>>()?;
-        let params = value
-            .getattr("params")
-            .unwrap_or_else(|_| PyDict::new(value.py()).into_any())
-            .unbind();
-        Ok(Self {
-            code: Arc::from(value.getattr("code")?.extract::<String>()?),
-            message: Arc::from(value.getattr("message")?.extract::<String>()?),
-            path,
-            branches,
-            params,
-        })
+        }
+
+        // Iterative post-order conversion checks stack safety per level while
+        // keeping MAX_DEPTH as the cycle/branch-depth guard.
+        let py = value.py();
+        let root = read_frame(value, 0)?;
+        let mut stack = vec![root];
+        let mut completed: Option<Issue> = None;
+        loop {
+            if let Some(issue) = completed.take() {
+                match stack.last_mut() {
+                    Some(parent) => {
+                        parent.partial_branch.push(issue);
+                        parent.child_idx += 1;
+                    }
+                    None => return Ok(issue),
+                }
+            }
+            let top = stack.last_mut().expect("stack is non-empty");
+            while top.branch_idx < top.branches_items.len()
+                && top.child_idx >= top.branches_items[top.branch_idx].len()
+            {
+                top.done_branches
+                    .push(std::mem::take(&mut top.partial_branch));
+                top.branch_idx += 1;
+                top.child_idx = 0;
+            }
+            if top.branch_idx == top.branches_items.len() {
+                let finished = stack.pop().expect("stack is non-empty");
+                completed = Some(Issue {
+                    code: finished.code,
+                    message: finished.message,
+                    path: finished.path,
+                    branches: finished.done_branches,
+                    params: finished.params,
+                });
+            } else {
+                let next_depth = top.depth + 1;
+                if next_depth >= MAX_DEPTH {
+                    return Err(issue_depth_error());
+                }
+                let child = top.branches_items[top.branch_idx][top.child_idx].bind(py);
+                let child_frame = read_frame(child, next_depth)?;
+                stack.push(child_frame);
+            }
+        }
     }
 }
 
@@ -283,19 +392,17 @@ pub(crate) fn visit_issue(
         visit.call(&issue.params)?;
         return Ok(());
     }
-    // Iterate with an explicit stack: GC traversal must not recurse through
-    // branch graphs. The depth cap bounds a malformed Python-built cycle.
-    let mut pending = vec![(issue, 0usize)];
-    while let Some((issue, depth)) = pending.pop() {
-        for part in &issue.path {
+    // Owned by-value trees cannot contain reference cycles; traverse every
+    // branch and params mapping iteratively without truncating GC visits.
+    let mut pending = vec![issue];
+    while let Some(current) = pending.pop() {
+        for part in &current.path {
             part.visit(visit)?;
         }
-        visit.call(&issue.params)?;
-        if depth + 1 < MAX_DEPTH {
-            for branch in &issue.branches {
-                for child in branch {
-                    pending.push((child, depth + 1));
-                }
+        visit.call(&current.params)?;
+        for branch in &current.branches {
+            for child in branch {
+                pending.push(child);
             }
         }
     }
