@@ -24,6 +24,11 @@ edits, but does **not** rebuild the Rust extension after sources under `rust/` c
 
 ## Run the checks
 
+Place codec tests in `test_codecs.py` or `test_async_codecs.py`, JSON Schema
+cases in `test_json_schema.py` and construction tests in
+`test_validated_dataclasses.py`. Use `test_schemas.py` and `test_async.py`
+for general schema behavior.
+
 From the repository root, with the environment activated:
 
 ```bash
