@@ -120,23 +120,10 @@ impl AsyncSession {
             let mut present = 0;
             for aliases in input_aliases.iter() {
                 let aliases = aliases.cast::<PyTuple>()?;
-                let mut raw = None;
-                let mut supplied = Vec::new();
-                for alias in aliases.iter() {
-                    if let Some(found) = dict.get_item(&alias)? {
-                        present += 1;
-                        supplied.push(alias.clone());
-                        if raw.is_none() {
-                            raw = Some(found);
-                        }
-                    }
-                }
-                duplicates.push(if supplied.len() > 1 {
-                    Some(PyTuple::new(py, supplied)?.into_any().unbind())
-                } else {
-                    None
-                });
-                raws.push(raw.map(Bound::unbind));
+                let field = crate::schema::read_field(dict, aliases)?;
+                present += field.present;
+                duplicates.push(field.duplicates);
+                raws.push(field.value.map(Bound::unbind));
             }
             let extra_keys = if present == dict.len() {
                 Vec::new()

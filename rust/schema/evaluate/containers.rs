@@ -215,20 +215,10 @@ impl NativeSchema {
             let mut present = 0;
             for (index, aliases) in input_aliases.iter().enumerate() {
                 let aliases = aliases.cast::<PyTuple>().map_err(PyErr::from)?;
-                let mut value = None;
-                let mut supplied = Vec::new();
-                for alias in aliases.iter() {
-                    if let Some(found) = dict.get_item(&alias)? {
-                        present += 1;
-                        supplied.push(alias.clone());
-                        if value.is_none() {
-                            value = Some(found);
-                        }
-                    }
-                }
-                if supplied.len() > 1 {
-                    duplicates[index] = Some(PyTuple::new(py, supplied)?.into_any().unbind());
-                }
+                let field = crate::schema::read_field(dict, aliases)?;
+                present += field.present;
+                duplicates[index] = field.duplicates;
+                let value = field.value;
                 if index < INLINE_VALUES {
                     inline_values[index] = value;
                 } else {

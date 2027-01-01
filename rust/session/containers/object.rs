@@ -65,37 +65,23 @@ impl AsyncSession {
                 let input_key = input_keys.get_item(index)?;
                 let child = node.children[index].try_borrow(py)?;
                 path_keys.push(child.object_path_key(keys.get_item(index)?, input_key));
-                let mut raw = None;
-                let mut supplied = Vec::new();
-                for alias in aliases.iter() {
-                    known_keys.push(alias.clone().unbind());
-                    if let Some(found) = dict.get_item(&alias)? {
-                        present += 1;
-                        supplied.push(alias.clone());
-                        if raw.is_none() {
-                            raw = Some(found);
-                        }
+                known_keys.extend(aliases.iter().map(Bound::unbind));
+                let field = crate::schema::read_field(dict, aliases)?;
+                present += field.present;
+                let is_fast = match &field.value {
+                    Some(raw)
+                        if field.duplicates.is_none()
+                            && depth + 1 < MAX_DEPTH
+                            && is_primitive_kind(child.kind) =>
+                    {
+                        primitive_matches(raw, child.kind, &ctx.missing)?
                     }
-                }
-                let duplicate = if supplied.len() > 1 {
-                    Some(PyTuple::new(py, supplied)?.into_any().unbind())
-                } else {
-                    None
+                    _ => false,
                 };
-                let is_fast = duplicate.is_none()
-                    && raw.is_some()
-                    && depth + 1 < MAX_DEPTH
-                    && is_primitive_kind(child.kind)
-                    && primitive_matches(
-                        raw.as_ref().expect("present value"),
-                        child.kind,
-                        &ctx.missing,
-                    )?;
-                values.push(Some(match raw {
-                    Some(raw) => raw.unbind(),
-                    None => ctx.missing.clone().unbind(),
-                }));
-                duplicates.push(duplicate);
+                values.push(Some(
+                    field.value.unwrap_or_else(|| ctx.missing.clone()).unbind(),
+                ));
+                duplicates.push(field.duplicates);
                 fast.push(is_fast);
             }
             let extras = if present == dict.len() {

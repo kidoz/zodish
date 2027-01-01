@@ -27,6 +27,29 @@ class AsyncValidationTests(unittest.IsolatedAsyncioTestCase):
         result = await z.integer().safe_parse_json_async("1" * 641)
         self.assertEqual(result.error.issues[0].code, "invalid_format")
 
+    async def test_multiple_aliases_share_order_and_snapshot_rules(self):
+        async def identity(value):
+            await asyncio.sleep(0)
+            return value
+
+        field = z.codec_async(
+            z.integer(), z.integer(), decode=identity, encode=identity,
+        ).wire_names(("first", "second", "third"))
+
+        @z.dataclass(async_fields=True)
+        class Row:
+            value: Annotated[int, field]
+
+        for schema in (z.object({"value": field}).strict(), z.codecs.dataclass(Row)):
+            with self.subTest(schema=schema):
+                result = await schema.safe_parse_async({"third": 3, "second": 2, "first": 1})
+                issue, = result.error.issues
+                self.assertEqual(issue.code, "duplicate_key")
+                self.assertEqual(issue.path, ("first",))
+                self.assertEqual(issue.params["keys"], ("first", "second", "third"))
+                parsed = await schema.parse_async({"third": 3})
+                self.assertEqual(await schema.encode_async(parsed), {"first": 3})
+
     async def test_required_typed_duplicate_alias_path_parity(self):
         class User(TypedDict):
             name: str

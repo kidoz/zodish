@@ -19,7 +19,7 @@ use checks::build_error_template;
 use json::parse_json_value;
 
 pub(crate) use checks::{
-    evaluate_string_bool, interpret_super_refine, select_discriminated_branch,
+    evaluate_string_bool, interpret_super_refine, read_field, select_discriminated_branch,
 };
 pub(crate) use evaluate::{
     FLAG_HAS_DEFAULT, FLAG_HAS_DEFAULT_NODE, FLAG_IS_INITVAR, assemble_instance, is_primitive_kind,

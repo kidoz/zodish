@@ -12,6 +12,46 @@ use crate::errors::{Error, ErrorTemplate, Issue, Path, PathPart, Result};
 use crate::runtime::Context;
 use crate::values::{enum_message, is_multiple_of, literal_description, safe_param};
 
+/// Snapshot one wire field before callbacks run. Only allocate a list of
+/// supplied names on the duplicate path, in the schema's alias order.
+pub(crate) struct FieldInput<'py> {
+    pub(crate) value: Option<Bound<'py, PyAny>>,
+    pub(crate) duplicates: Option<Py<PyAny>>,
+    pub(crate) present: usize,
+}
+
+pub(crate) fn read_field<'py>(
+    dict: &Bound<'py, PyDict>,
+    aliases: &Bound<'py, PyTuple>,
+) -> PyResult<FieldInput<'py>> {
+    let mut value = None;
+    let mut first = None;
+    let mut supplied = Vec::new();
+    let mut present = 0;
+    for alias in aliases.iter() {
+        if let Some(found) = dict.get_item(&alias)? {
+            present += 1;
+            if value.is_none() {
+                value = Some(found);
+                first = Some(alias);
+            } else {
+                supplied.extend(first.take());
+                supplied.push(alias);
+            }
+        }
+    }
+    let duplicates = if supplied.is_empty() {
+        None
+    } else {
+        Some(PyTuple::new(dict.py(), supplied)?.into_any().unbind())
+    };
+    Ok(FieldInput {
+        value,
+        duplicates,
+        present,
+    })
+}
+
 /// Interpret a `super_refine` or `super_refine_async` callback result.
 ///
 /// The synchronous evaluator, session wrapper continuation, and awaited async
