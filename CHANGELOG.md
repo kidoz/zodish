@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
+### Added
+
+- JSON parsing and validation methods accept an optional keyword-only
+  `max_bytes` limit. Oversized input returns a root `too_big` issue before
+  decoding. The default remains unlimited.
+- Type checkers infer decoded and wire values for compound tuple and union
+  codecs with up to four compatible components.
+- Add reproducible composition tests and a runnable example for migrating
+  JSON field names while accepting legacy requests.
+
+### Changed
+
+- Reuse the compiled codec encoder on both synchronous and asynchronous calls.
+  Model validation and wire conversion share the same object layout rules.
+- Read single-name object fields directly and allocate duplicate tracking only
+  when several aliases for a field are present.
+- Measure codec construction and error serialization separately. The parse
+  benchmark can report peak Python allocations outside the timed run.
+
+### Security
+
+- Check distribution versions against the release tag. Require the declared
+  Python minimum and zero runtime dependencies in wheel metadata, and reject
+  duplicate source archive entries.
+
 ## [1.0.3] - 2027-01-01
 
 ### Fixed
