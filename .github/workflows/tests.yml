@@ -139,7 +139,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-      - run: python -m pip install 'maturin>=1.15,<2'
+      - run: python -m pip install 'maturin==1.16.0'
       - name: Build free-threaded wheel
         run: >-
           maturin build --release --locked --interpreter python
@@ -168,7 +168,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-      - run: python -m pip install 'maturin>=1.15,<2'
+      - run: python -m pip install 'maturin==1.16.0'
       - run: maturin build --release --locked --interpreter python --out dist
       - run: maturin sdist --out dist
       - run: python scripts/verify_dist.py dist

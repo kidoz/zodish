@@ -19,7 +19,7 @@ toolchain. From the repository root:
 ```sh
 python3.14 -m venv /tmp/zodish-bench
 source /tmp/zodish-bench/bin/activate
-python -m pip install --group benchmark 'maturin>=1.15,<2'
+python -m pip install --group benchmark 'maturin==1.16.0'
 maturin build --release --locked --interpreter python --out /tmp/zodish-bench/wheels
 python -m pip install --force-reinstall /tmp/zodish-bench/wheels/*.whl
 python examples/verify_native.py

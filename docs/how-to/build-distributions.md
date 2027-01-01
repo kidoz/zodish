@@ -5,11 +5,18 @@ confirm their contents and the native extension.
 
 ## Build the artifacts
 
+Release jobs use Rust 1.101.0 and maturin 1.16.0. To reproduce the compiler
+selection with rustup, install that version and set `RUSTUP_TOOLCHAIN=1.101.0`.
+The minimum supported Rust version for source builds remains 1.85.
+When updating build tools, keep the backend pin in `pyproject.toml`, both
+workflow files and the commands below in sync. Test a clean install after
+each change. Start with an empty output directory for each version.
+
 Install maturin into the environment to make its CLI available, then build a
 release wheel and source distribution:
 
 ```bash
-python -m pip install 'maturin>=1.15,<2'
+python -m pip install 'maturin==1.16.0'
 maturin build --release --locked --interpreter python --out dist
 maturin sdist --out dist
 python scripts/verify_dist.py dist
@@ -45,7 +52,7 @@ published, or when the workflow is dispatched manually.
 
 1. Sync the `pyproject.toml` and `Cargo.toml` versions and update `CHANGELOG.md`.
 2. Create and publish a GitHub release whose tag matches the version, for
-   example `v1.0.1`.
+   example `v1.0.2`.
 3. The workflow verifies the manifest versions and release tag, builds the
    sdist, builds abi3 wheels for glibc and musllinux Linux (x86_64 and aarch64),
    macOS (x86_64 and arm64), and Windows x64, verifies every artifact, and
@@ -60,10 +67,29 @@ PyPI must have a trusted publisher configured for this repository:
 | Workflow | `publish.yml` |
 | Environment | `pypi` |
 
-The publish job uses `id-token: write` and no API token. A manual dispatch also
-publishes; use it only to retry a failed release, and expect PyPI to reject
-files that already exist. Do not publish from an untrusted branch or with a tag
-that does not match the manifest version.
+The publish job uses `id-token: write` and no API token. A manual dispatch
+also publishes. Only retry a failed release from its existing tag, for example
+`gh workflow run publish.yml --ref v1.0.2 -f tag=v1.0.2`. The workflow checks
+that the [dispatch ref](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+and the tag resolve to the same commit. PyPI may reject files already uploaded.
+
+## Verify provenance
+
+The local archive check validates contents and versions. In Actions, a separate
+job also [verifies each GitHub attestation](https://cli.github.com/manual/gh_attestation_verify)
+before storing the files for the publisher. For a downloaded release file,
+set `artifact` to its path and `commit` to the independently verified full
+release commit ID, then run the same check.
+
+```bash
+gh attestation verify "$artifact" \
+  --repo kidoz/zodish \
+  --signer-workflow kidoz/zodish/.github/workflows/publish.yml \
+  --source-digest "$commit" \
+  --deny-self-hosted-runners
+```
+
+Local builds have no GitHub release attestation.
 
 ## Know the artifact constraints
 

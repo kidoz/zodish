@@ -747,7 +747,7 @@ semantic differences, and result interpretation.
 Install maturin into the environment to make its CLI available, then build a release wheel and source distribution:
 
 ```sh
-python -m pip install 'maturin>=1.15,<2'
+python -m pip install 'maturin==1.16.0'
 maturin build --release --locked --interpreter python --out dist
 maturin sdist --out dist
 python scripts/verify_dist.py dist

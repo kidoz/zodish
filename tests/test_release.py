@@ -27,6 +27,19 @@ class ReleaseTests(unittest.TestCase):
             excluded = tomllib.load(manifest)["tool"]["maturin"]["exclude"]
         self.assertIn(".ai-standard-install.json", excluded)
 
+    def test_release_build_tools_match_the_package(self):
+        with (ROOT / "pyproject.toml").open("rb") as manifest:
+            (requirement,) = tomllib.load(manifest)["build-system"]["requires"]
+        self.assertRegex(requirement, r"^maturin==\d+\.\d+\.\d+$")
+        for name in ("tests", "publish"):
+            workflow = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
+            installs = re.findall(r"pip install '([^']*maturin[^']*)'", workflow)
+            self.assertEqual(installs, [requirement, requirement])
+        release = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+        self.assertIn(f"maturin-version: v{requirement.split('==')[1]}", release)
+        self.assertRegex(release, r"RELEASE_RUST: '\d+\.\d+\.\d+'")
+        self.assertEqual(release.count("toolchain: ${{ env.RELEASE_RUST }}"), 3)
+
     def test_wheel_verifier_requires_async_driver(self):
         with tempfile.TemporaryDirectory() as temp:
             wheel = Path(temp) / "zodish-1.0-cp314-abi3-any.whl"
@@ -57,6 +70,10 @@ class ReleaseTests(unittest.TestCase):
                 "dist/old.whl",
                 "dist/old.tar.gz",
                 "src/zodish/_async.py",
+                "src/zodish/_encoding.py",
+                "src/zodish/_dataclass_codec.py",
+                "scripts/verify_dist.py",
+                ".github/workflows/publish.yml",
                 "rust/schema/evaluate/dataclass.rs",
                 "rust/session/containers/dataclass.rs",
             ):
@@ -93,6 +110,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("github.sha", resolve)
         self.assertIn("format('refs/tags/{0}', inputs.tag)", resolve)
         self.assertIn("git rev-parse HEAD", resolve)
+        self.assertIn('"$commit" != "$GITHUB_SHA"', resolve)
         for name in (
             "build-sdist",
             "build-wheels",
@@ -106,6 +124,15 @@ class ReleaseTests(unittest.TestCase):
                 )
         verify = jobs["verify-artifacts"]
         self.assertNotIn("id-token:", verify)
+        self.assertIn("attestations: read", verify)
+        self.assertIn("VERIFIED_COMMIT: ${{ needs.verify-version.outputs.commit }}", verify)
+        self.assertIn("for artifact in dist/*", verify)
+        self.assertIn(
+            '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish.yml"', verify,
+        )
+        self.assertIn('--source-digest "$VERIFIED_COMMIT"', verify)
+        self.assertIn("--deny-self-hosted-runners", verify)
+        self.assertLess(verify.index("gh attestation verify"), verify.index("upload-artifact@"))
         self.assertLess(
             verify.index("python scripts/verify_dist.py"), verify.index("upload-artifact@")
         )
