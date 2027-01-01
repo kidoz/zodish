@@ -13,9 +13,11 @@ from typing import (
 from zodish import (
     MISSING,
     Failure,
+    Success,
     UnrepresentableError,
     z,
 )
+from zodish._codecs import AsyncCodecSchema
 
 
 @dataclasses.dataclass
@@ -70,6 +72,54 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(calls, ["Ada", 1, "Ada", 1])
         self.assertIsInstance(schema.safe_encode(({},)), Failure)
         self.assertIsInstance(schema.safe_encode(({**model[0], "name": "Bob"},)), Failure)
+
+    def test_codec_validator_model_guard_preserves_union_fallback(self):
+        c = z.codec(
+            z.object({"k": z.integer()}),
+            z.object({"k": z.integer()}),
+            decode=lambda d: d,
+            encode=lambda d: d,
+        )
+        refined = c.refine(lambda d: d["k"] > 0)
+        u = z.codecs.union(refined, z.string())
+
+        self.assertEqual(u.parse("hello"), "hello")
+        self.assertEqual(u.encode("hello"), "hello")
+        self.assertEqual(u.safe_encode("hello"), Success("hello"))
+        self.assertEqual(u.encode({"k": 1}), {"k": 1})
+
+        @dataclasses.dataclass
+        class Box:
+            a: object
+
+        dcodec = z.codecs.dataclass(Box, fields={"a": refined})
+        self.assertEqual(dcodec.parse({"a": {"k": 2}}), Box({"k": 2}))
+        for bad in ({"k": 0}, {"k": "wrong"}, {}):
+            with self.subTest(bad=bad):
+                self.assertIsInstance(u.safe_encode(bad), Failure)
+        for bad in ("hello", {"k": 0}, {"k": "wrong"}, {}):
+            with self.subTest(box_bad=bad):
+                self.assertIsInstance(dcodec.safe_encode(Box(bad)), Failure)
+        self.assertEqual(dcodec.encode(Box({"k": 2})), {"a": {"k": 2}})
+
+    def test_sync_codec_over_lazy_input_stays_sync(self):
+        sync_c = z.codec(
+            z.lazy(lambda: z.string()), z.integer(),
+            decode=int, encode=str,
+        )
+        arr = z.codecs.array(sync_c)
+        self.assertNotIsInstance(arr, AsyncCodecSchema)
+        self.assertEqual(arr.parse(["1", "2"]), [1, 2])
+        self.assertEqual(arr.encode([1, 2]), ["1", "2"])
+        self.assertEqual(sync_c.optional()._node.kind, "optional")
+
+        @dataclasses.dataclass
+        class Holder:
+            x: Annotated[object, sync_c]
+
+        codec = z.codecs.dataclass(Holder)
+        self.assertEqual(codec.parse({"x": "5"}), Holder(x=5))
+        self.assertEqual(codec.encode(Holder(x=5)), {"x": "5"})
 
     def test_dataclass_nested_aliases_and_collection_encoders(self):
         for decorator in (dataclasses.dataclass, z.dataclass):

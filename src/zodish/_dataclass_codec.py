@@ -20,11 +20,6 @@ from ._core import (
     _field_wire_names,
 )
 from ._encoding import dataclass_encoder
-from ._errors import (
-    Issue,
-    ValidationError,
-    _prefix_issue,
-)
 from ._native import NativeSchema
 from ._validated_dataclasses import _initvar_annotation, _is_initvar_field, marker_for
 from .schemas import (
@@ -465,80 +460,40 @@ def dataclass_codec[DataclassT](
             ),
         )
     else:
-        # Codec fields are validated and converted by the codec itself, so
-        # their shape entries only enforce presence. Plain fields are validated
-        # by their normal schemas.
-        decode_shape: dict[str, Schema[Any, Any]] = {}
+        # Validate ordinary fields before running any codec callbacks.
+        # Keep codec graphs native so a lazy factory can resolve to either
+        # synchronous or asynchronous children in the current session.
+        presence = unknown()._node
+        optional_presence = unknown().optional()._node
+        checks: list[NativeSchema] = []
+        conversions: list[NativeSchema] = []
         for name in names:
-            if isinstance(schemas_by_name[name], CodecSchema):
-                field_placeholder = (
-                    unknown().optional() if has_default[name] else unknown()
-                )
-                decode_shape[name] = (
-                    field_placeholder.wire_names(encoded_aliases[name])
-                    if encoded_aliases[name] != (name,)
-                    else field_placeholder
-                )
+            schema = schemas_by_name[name]
+            placeholder = optional_presence if has_default[name] else presence
+            if isinstance(schema, CodecSchema):
+                checks.append(placeholder)
+                conversion = _codec_item(schema._node)
+                if has_default[name]:
+                    conversion = NativeSchema("optional", (conversion,), ())
+                conversions.append(conversion)
             else:
-                decode_shape[name] = input_schemas[name]
-        decode_input_schema = object(decode_shape)
+                checks.append(input_schemas[name]._node)
+                conversions.append(placeholder)
 
-        def decode_value(data: dict[str, Any], context: Any) -> DataclassT:
-            issues: list[Issue] = []
-            for name in names:
-                if name not in data:
-                    if not has_default[name]:
-                        issues.append(Issue("required", "Required", (name,)))
-                    continue
-                value = data[name]
-                schema = schemas_by_name[name]
-                if isinstance(schema, CodecSchema):
-                    try:
-                        data[name] = schema.parse(value, context=context)
-                    except ValidationError as error:
-                        issues.extend(
-                            _prefix_issue(item, encoded_names[name]) for item in error.issues
-                        )
-            if issues:
-                raise ValidationError(issues)
+        # Canonical wire keys between passes preserve error paths even
+        # when the request uses an alternate name.
+        checked = NativeSchema("object", checks, layout._replace(keys=layout.input_keys))
+        converted = NativeSchema(
+            "object", conversions,
+            layout._replace(input_aliases=tuple((key,) for key in layout.input_keys)),
+        )
+
+        def construct(data: dict[str, Any]) -> DataclassT:
             return cls(**data)
 
-        async def decode_value_async(data: dict[str, Any], context: Any) -> DataclassT:
-            issues: list[Issue] = []
-            for name in names:
-                if name not in data:
-                    if not has_default[name]:
-                        issues.append(Issue("required", "Required", (name,)))
-                    continue
-                value = data[name]
-                schema = schemas_by_name[name]
-                if isinstance(schema, CodecSchema):
-                    try:
-                        data[name] = await schema.parse_async(value, context=context)
-                    except ValidationError as error:
-                        issues.extend(
-                            _prefix_issue(item, encoded_names[name]) for item in error.issues
-                        )
-            if issues:
-                raise ValidationError(issues)
-            return cls(**data)
-
-        decode_async_needed = any(
-            isinstance(schema, CodecSchema) and schema._node.has_async
-            for schema in schemas_by_name.values()
-        )
-        decode_transform = NativeSchema(
-            "async_context_transform" if decode_async_needed else "context_transform",
-            (decode_input_schema._node,),
-            (decode_value_async if decode_async_needed else decode_value,),
-        )
-        # Field callbacks produce paths relative to this dataclass.
-        # Restore the enclosing path once, including nested union issues.
-        decode_node = _codec_item(NativeSchema(
-            "pipe",
-            (decode_transform, output_schema._node),
-            (),
-        ))
+        fields_node = NativeSchema("pipe", (checked, converted), ())
+        instance = NativeSchema("transform", (fields_node,), (construct,))
+        decode_node = _codec_item(NativeSchema("pipe", (instance, output_schema._node), ()))
 
     encode_node = dataclass_encoder(cls, stored_names, schemas_by_name, encoded_names)
     result = _CompoundCodecSchema[DataclassT, dict[str, Any]](

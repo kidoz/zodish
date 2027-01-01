@@ -13,6 +13,8 @@ import decimal as _decimal
 import inspect
 import json as _json
 import pathlib as _pathlib
+import types as _types
+import typing as _typing
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -175,6 +177,48 @@ def _field_wire(node: NativeSchema) -> str | None:
     return None if names is None else names[0]
 
 
+def _substitute_type_params(tp: Any, mapping: Mapping[Any, Any]) -> Any:
+    if isinstance(tp, _typing.TypeVar):
+        return mapping.get(tp, tp)
+    if isinstance(tp, list):
+        return [_substitute_type_params(item, mapping) for item in tp]
+    origin = _typing.get_origin(tp)
+    if origin is None:
+        return tp
+    args = _typing.get_args(tp)
+    if origin in (_typing.Union, _types.UnionType):
+        union_args = [_substitute_type_params(arg, mapping) for arg in args]
+        union = union_args[0]
+        for part in union_args[1:]:
+            union = union | part
+        return union
+    if origin is _typing.Annotated:
+        new_first = _substitute_type_params(args[0], mapping)
+        return _typing.Annotated[tuple([new_first, *tp.__metadata__])]
+    if origin is _typing.Literal:
+        return tp
+    new_args = tuple(_substitute_type_params(arg, mapping) for arg in args)
+    return origin[new_args] if new_args else tp
+
+
+def _has_async_callback(node: NativeSchema) -> bool:
+    """Whether a graph has async callback leaves, ignoring lazy routing hints."""
+    stack = [node]
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if current.kind != "lazy" and current.kind.startswith("async_"):
+            return True
+        for arg in current.args:
+            if isinstance(arg, NativeSchema):
+                stack.append(arg)
+        stack.extend(current.children)
+    return False
+
+
 @dataclass(frozen=True)
 class Schema[Out, In = Out, Encoded = In]:
     """Immutable schema with parsed, input and encoded value types."""
@@ -194,12 +238,12 @@ class Schema[Out, In = Out, Encoded = In]:
             # free TypeVar. In particular that breaks class X[T](Schema[T, T]).
             params = cls.__type_params__
             values = args if isinstance(args, tuple) else (args,)
+            mapping: dict[Any, Any] = dict(zip(params, values, strict=False))
             for param in params[len(values):]:
                 if not param.has_default():
                     break
-                default = param.__default__
-                if default in params[:len(values)]:
-                    default = values[params.index(default)]
+                default = _substitute_type_params(param.__default__, mapping)
+                mapping[param] = default
                 values += (default,)
             return super().__class_getitem__(values)
 
@@ -437,9 +481,12 @@ class Schema[Out, In = Out, Encoded = In]:
         preprocessors, and lazy schemas have no reverse path and raise
         ``TypeError``.
         """
-        from ._encoding import encode_node_for
+        from ._encoding import _NoEncoder, encode_node_for
 
-        node = encode_node_for(self)
+        try:
+            node = encode_node_for(self)
+        except _NoEncoder:
+            raise TypeError("Schema has no reversible encoder") from None
         return cast(Encoded, node.parse(value, MISSING, Issue, ValidationError))
 
     def safe_encode(self, value: Out) -> Success[Encoded] | Failure:
@@ -451,9 +498,12 @@ class Schema[Out, In = Out, Encoded = In]:
 
     async def encode_async(self, value: Out) -> Encoded:
         """Encode through the reverse graph, awaiting async callbacks."""
-        from ._encoding import encode_node_for
+        from ._encoding import _NoEncoder, encode_node_for
 
-        node = encode_node_for(self)
+        try:
+            node = encode_node_for(self)
+        except _NoEncoder:
+            raise TypeError("Schema has no reversible encoder") from None
         session = AsyncSession(node, value, MISSING, Issue, ValidationError)
         return cast(Encoded, await drive(session))
 

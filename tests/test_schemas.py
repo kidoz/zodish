@@ -17,6 +17,7 @@ from typing import (
     NotRequired,
     Required,
     TypedDict,
+    get_args,
     get_type_hints,
 )
 
@@ -2446,6 +2447,29 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(Schema[int], Schema[int, int, int])
         self.assertEqual(Schema[int, str], Schema[int, str, str])
         self.assertEqual(z.MapSchema[str, int].__parameters__, ())
+
+    def test_schema_generic_composite_defaults_substitute_params(self):
+        class Sub[T, U = T | None, V = list[U]](Schema[T, U, V]):
+            pass
+
+        self.assertEqual(get_args(Sub[int]), (int, int | None, list[int | None]))
+        self.assertEqual(Sub[int].__parameters__, ())
+        self.assertEqual(Sub[int, str], Sub[int, str, list[str]])
+
+    def test_standalone_encode_of_one_way_schema_raises_builtin_type_error(self):
+        import asyncio
+
+        for schema in (
+            z.string().transform(lambda s: s),
+            z.lazy(lambda: z.string()),
+        ):
+            with self.subTest(kind=schema._node.kind):
+                with self.assertRaises(TypeError) as caught:
+                    schema.encode("a")
+                self.assertIs(type(caught.exception), TypeError)
+                with self.assertRaises(TypeError) as async_caught:
+                    asyncio.run(schema.encode_async("a"))
+                self.assertIs(type(async_caught.exception), TypeError)
 
     def test_public_annotations_resolve(self):
         self.assertIn("params", get_type_hints(z.Issue))

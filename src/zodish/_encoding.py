@@ -168,15 +168,68 @@ def _needs_conversion(schema: Schema[Any, Any]) -> bool:
 
 
 def _codec_model_guard(node: NativeSchema) -> NativeSchema:
-    """Check a decoded field before a parent callback without replaying its codec."""
-    if node.kind in _VALIDATORS:
-        return _codec_model_guard(node.children[0])
-    if node.kind in ("optional", "nullable", "nonoptional", "required_output"):
-        return NativeSchema(node.kind, (_codec_model_guard(node.children[0]),), ())
-    if node.kind in _SCALARS:
-        return node
-    if node.kind in _SCALAR_OPERATIONS:
-        return _codec_model_guard(node.children[0])
-    # Only the codec knows how to validate an arbitrary converted value.
-    # Its actual output schema runs once, in the wire phase.
-    return NativeSchema("unknown", (), ())
+    """Check decoded types and container shapes without replaying user callbacks.
+
+    Full codec output validation runs once in the wire phase. The model guard
+    keeps structure checks strong enough that outer model callbacks never run
+    on wrong-shaped union branch values (which would raise TypeError/KeyError).
+    """
+    memo: dict[int, NativeSchema] = {}
+    unknown_node = NativeSchema("unknown", (), ())
+
+    def guard(target: NativeSchema) -> NativeSchema:
+        cached = memo.get(id(target))
+        if cached is not None:
+            return cached
+        kind = target.kind
+        if kind in _VALIDATORS or kind in (
+            "wire", "default", "default_factory", "async_default_factory",
+        ):
+            result = guard(target.children[0])
+        elif kind in ("optional", "nullable", "nonoptional", "required_output"):
+            result = NativeSchema(kind, (guard(target.children[0]),), ())
+        elif kind == "object":
+            layout = ObjectLayout(*target.args)
+            catchall = (
+                None if layout.catchall is None else guard(layout.catchall)
+            )
+            guard_layout = ObjectLayout(
+                layout.keys,
+                layout.policy,
+                catchall,
+                layout.keys,
+                tuple((key,) for key in layout.keys),
+            )
+            result = NativeSchema(
+                "object",
+                tuple(guard(child) for child in target.children),
+                tuple(guard_layout),
+            )
+        elif kind in ("array", "set"):
+            result = NativeSchema(kind, (guard(target.children[0]),), ())
+        elif kind == "tuple":
+            rest = target.args[0]
+            rest_guard = guard(rest) if isinstance(rest, NativeSchema) else None
+            result = NativeSchema(
+                "tuple",
+                tuple(guard(child) for child in target.children),
+                (rest_guard,),
+            )
+        elif kind == "record":
+            result = NativeSchema(
+                "record", (guard(target.children[0]),), (None,),
+            )
+        elif kind == "union":
+            result = NativeSchema(
+                "union", tuple(guard(child) for child in target.children), (),
+            )
+        elif kind in _SCALARS:
+            result = target
+        elif kind in _SCALAR_OPERATIONS:
+            result = guard(target.children[0])
+        else:
+            result = unknown_node
+        memo[id(target)] = result
+        return result
+
+    return guard(node)

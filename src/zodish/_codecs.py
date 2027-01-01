@@ -22,6 +22,7 @@ from ._core import (
     Schema,
     _async_callback,
     _brand_argument,
+    _has_async_callback,
     _json_issue,
     _message,
     _sync_callback,
@@ -218,7 +219,10 @@ class AsyncCodecSchema[Out, In = Out](CodecSchema[Out, In]):
 def _compound_codec_type(
     *children: CodecSchema[Any, Any],
 ) -> type[_CompoundCodecSchema[Any, Any]] | type[AsyncCodecSchema[Any, Any]]:
-    if any(child._node.has_async or child._encode_node.has_async for child in children):
+    if any(
+        _has_async_callback(child._node) or _has_async_callback(child._encode_node)
+        for child in children
+    ):
         return AsyncCodecSchema
     return _CompoundCodecSchema
 

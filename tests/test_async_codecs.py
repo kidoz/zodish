@@ -11,6 +11,28 @@ from zodish import MISSING, Failure, Issue, ValidationError, z
 
 
 class AsyncCodecTests(unittest.IsolatedAsyncioTestCase):
+    async def test_plain_dataclass_resolves_lazy_async_field_once(self):
+        calls = []
+
+        async def positive(value):
+            calls.append(value)
+            return int(value) > 0
+
+        field = z.codec(
+            z.lazy(lambda: z.string().refine_async(positive)),
+            z.integer(), decode=int, encode=str,
+        )
+
+        @dataclass
+        class Entry:
+            count: int
+
+        codec = z.codecs.dataclass(Entry, fields={"count": field.wire("n")})
+        self.assertEqual(await codec.parse_async({"n": "5"}), Entry(5))
+        result = await z.array(codec).safe_parse_async([{"n": "0"}])
+        self.assertEqual(result.error.issues[0].path, (0, "n"))
+        self.assertEqual(calls, ["5", "0"])
+
     async def test_refine_async_sees_model_keys_when_encoding(self):
         calls = []
 
