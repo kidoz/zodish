@@ -22,6 +22,17 @@ On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell. There are
 no third-party Python runtime dependencies. An editable install picks up Python
 edits, but does **not** rebuild the Rust extension after sources under `rust/` change.
 
+## Reproduce generated schema cases
+
+`tests/test_properties.py` exercises valid and invalid compositions with the
+standard library. Run the default seed or replay the seed from a failing
+subtest. Every run covers required, optional and defaulted fields, both
+accepted aliases, conflicting aliases and omissions.
+
+```bash
+ZODISH_TEST_SEED=11003 python -m unittest discover -s tests -p test_properties.py -v
+```
+
 ## Run the checks
 
 Place codec tests in `test_codecs.py` or `test_async_codecs.py`, JSON Schema
